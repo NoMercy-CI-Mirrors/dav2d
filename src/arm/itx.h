@@ -32,8 +32,6 @@
 #include "src/scan.h"
 #include "src/tables.h"
 
-#if BITDEPTH == 8
-
 #define decl_itx_1d_row_fn(name)                                               \
   void(name)(coef *dst, ptrdiff_t dst_stride, const coef *c, ptrdiff_t stride, \
              uint64_t shift, uint64_t do_scale,                                \
@@ -172,6 +170,7 @@ static const itx_1d_fn_row itx_1d_x4_fns_row[N_TX_SIZES][N_TX_1D_TYPES - 1] = {
     },
 };
 
+#if BITDEPTH == 8
 static const itx_2d_fn itx_4x4_fns[N_TX_1D_TYPES - 1][N_TX_1D_TYPES - 1] = {
     [DCT] = {
         [DCT]      = BF(dav2d_inv_txfm_add_4x4_dct_dct, neon),
@@ -195,6 +194,7 @@ static const itx_2d_fn itx_4x4_fns[N_TX_1D_TYPES - 1][N_TX_1D_TYPES - 1] = {
         [FLIPADST] = BF(dav2d_inv_txfm_add_4x4_flipadst_flipadst, neon),
     },
 };
+#endif
 
 static ALWAYS_INLINE int itx_first_pass_howmany(const int tx_class,
                                                 const int sh, const int lw,
@@ -255,6 +255,7 @@ static void BF(dav2d_inv_txfm_add_##w##x##h, neon)(pixel *dst, \
     second_1d_fn(dst, stride, tmp, sw, w, h, shift1, sw HIGHBD_TAIL_SUFFIX); \
 }
 
+#if BITDEPTH == 8
 static void BF(dav2d_inv_txfm_add_4x4, neon)(pixel *dst,
                                              const ptrdiff_t dst_stride,
                                              coef *const coeff,
@@ -290,6 +291,48 @@ static void BF(dav2d_inv_txfm_add_4x4, neon)(pixel *dst,
     assert(fn);
     fn(dst, dst_stride, coeff, txtp HIGHBD_TAIL_SUFFIX);
 }
+#else
+static void BF(dav2d_inv_txfm_add_4x4, neon)(pixel *dst,
+                                             const ptrdiff_t dst_stride,
+                                             coef *const coeff,
+                                             const enum TxfmType txtp,
+                                             const int eob
+                                             HIGHBD_DECL_SUFFIX)
+{
+    const enum TxfmType base_txtp = txtp & 0xff;
+    if (base_txtp == WHT_WHT) {
+        BF(dav2d_inv_txfm_add_4x4_wht_wht, neon)
+            (dst, dst_stride, coeff, txtp HIGHBD_TAIL_SUFFIX);
+        return;
+    }
+
+    assert(eob >= 0 && eob < 32 * 32);
+    if (eob == 0 && txtp == DCT_DCT) {
+        BF(dav2d_itx_dc_only, neon)(dst, dst_stride, coeff, 7, 10, 4, 4, 0
+                                    HIGHBD_TAIL_SUFFIX);
+        return;
+    }
+
+    const itx_1d_fn_row first_1d_fn = itx_1d_x4_fns_row[0][base_txtp & 7];
+    const itx_1d_fn_col second_1d_fn = itx_1d_x4_fns_col[0][base_txtp >> 5];
+    assert(first_1d_fn);
+    assert(second_1d_fn);
+
+    coef tmp[4 * 4];
+    // Special-case IDTX + DPCM to fuse the final identity with residual_add.
+    if (txtp >> 8) {
+        assert((txtp & 0xe7) == IDTX);
+        BF(dav2d_inv_identity4_1d_row, neon)(tmp, 4, coeff, 4, 7, 0, 4
+                                             HIGHBD_TAIL_SUFFIX);
+        BF(dav2d_residual_add_idtx4, neon)(dst, dst_stride, tmp, 4, 4,
+                                           10, txtp HIGHBD_TAIL_SUFFIX);
+        return;
+    }
+
+    first_1d_fn(tmp, 4, coeff, 4, 7, 0, 4 HIGHBD_TAIL_SUFFIX);
+    second_1d_fn(dst, dst_stride, tmp, 4, 4, 4, 10, 4 HIGHBD_TAIL_SUFFIX);
+}
+#endif
 
 //        w   h lw lh shift0 shift1 rect2  sw  sh  tx
 ITX_WRAP( 4,  8, 0, 1,     7,    10,    1,  4,  8, RTX_4X8)
@@ -326,8 +369,6 @@ ITX_WRAP(64, 64, 4, 4,     6,    13,    0, 32, 32, TX_64X64)
 #undef decl_residual_add_fn
 #undef decl_residual_add_idtx_fn
 
-#endif
-
 decl_cctx_fn(BF(dav2d_cctx, neon));
 
 static ALWAYS_INLINE void itx_dsp_init_arm(Dav2dInvTxfmDSPContext *const c)
@@ -336,7 +377,6 @@ static ALWAYS_INLINE void itx_dsp_init_arm(Dav2dInvTxfmDSPContext *const c)
 
     if (!(flags & DAV2D_ARM_CPU_FLAG_NEON)) return;
 
-#if BITDEPTH == 8
     assign_itx_fn( ,  4,  4, neon);
     assign_itx_fn(R,  4,  8, neon);
     assign_itx_fn(R,  4, 16, neon);
@@ -362,7 +402,6 @@ static ALWAYS_INLINE void itx_dsp_init_arm(Dav2dInvTxfmDSPContext *const c)
     assign_itx_fn(R, 64, 16, neon);
     assign_itx_fn(R, 64, 32, neon);
     assign_itx_fn( , 64, 64, neon);
-#endif
 
     c->cctx = BF(dav2d_cctx, neon);
 }
