@@ -46,9 +46,11 @@ static ALWAYS_INLINE void deblock_dsp_init_arm(
 
     if (!(flags & DAV2D_ARM_CPU_FLAG_NEON)) return;
 
-#if ARCH_AARCH64 && BITDEPTH == 8
+#if ARCH_AARCH64
     c->setup_thr_sb_seg[0] = BF(dav2d_setup_thr_cols_sb64_seg, neon);
     c->setup_thr_sb_seg[1] = BF(dav2d_setup_thr_rows_sb64_seg, neon);
+
+#if BITDEPTH == 8
     c->setup_thr_sb_dq[0] = BF(dav2d_setup_thr_cols_sb64_dq, neon);
     c->setup_thr_sb_dq[1] = BF(dav2d_setup_thr_rows_sb64_dq, neon);
     c->setup_thr_sb_simple = BF(dav2d_setup_thr_sb64_simple, neon);
@@ -56,5 +58,6 @@ static ALWAYS_INLINE void deblock_dsp_init_arm(
     c->deblock_sb[0][1] = BF(dav2d_deblock_v_sb64y, neon);
     c->deblock_sb[1][0] = BF(dav2d_deblock_h_sb64uv, neon);
     c->deblock_sb[1][1] = BF(dav2d_deblock_v_sb64uv, neon);
-#endif
+#endif // BITDEPTH == 8
+#endif // ARCH_AARCH64
 }

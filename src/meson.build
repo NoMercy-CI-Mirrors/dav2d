@@ -118,6 +118,7 @@ if is_asm_enabled
             if dav2d_bitdepths.contains('16')
                 libdav2d_sources_asm += files(
                     'arm/64/cdef16.S',
+                    'arm/64/deblock16.S',
                     'arm/64/filmgrain16.S',
                     'arm/64/ipred16.S',
                     'arm/64/itx16.S',
