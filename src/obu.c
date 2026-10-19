@@ -3040,21 +3040,30 @@ ptrdiff_t dav2d_parse_obus(Dav2dContext *const c, Dav2dData *const in) {
             }
 
             if ((c->n_itut_t35 + 1) > INT_MAX / (int)sizeof(*c->itut_t35)) goto error;
-            struct Dav2dITUTT35 *itut_t35 = dav2d_realloc(ALLOC_OBU_META, c->itut_t35,
-                                                          (c->n_itut_t35 + 1) * sizeof(*c->itut_t35));
-            if (!itut_t35) return DAV2D_ERR(ENOMEM);
-            c->itut_t35 = itut_t35;
-            memset(c->itut_t35 + c->n_itut_t35, 0, sizeof(*c->itut_t35));
+            uint8_t *const payload = dav2d_malloc(ALLOC_OBU_META, payload_size);
+            if (!payload) return DAV2D_ERR(ENOMEM);
 
-            struct itut_t35_ctx_context *itut_t35_ctx;
+            struct itut_t35_ctx_context *itut_t35_ctx = NULL;
             if (!c->n_itut_t35) {
                 assert(!c->itut_t35_ref);
                 itut_t35_ctx = dav2d_malloc(ALLOC_OBU_META, sizeof(struct itut_t35_ctx_context));
                 if (!itut_t35_ctx) {
-                    dav2d_free(c->itut_t35);
-                    c->itut_t35 = NULL;
+                    dav2d_free(payload);
                     return DAV2D_ERR(ENOMEM);
                 }
+            }
+
+            struct Dav2dITUTT35 *itut_t35 = dav2d_realloc(ALLOC_OBU_META, c->itut_t35,
+                                                          (c->n_itut_t35 + 1) * sizeof(*c->itut_t35));
+            if (!itut_t35) {
+                dav2d_free(itut_t35_ctx);
+                dav2d_free(payload);
+                return DAV2D_ERR(ENOMEM);
+            }
+            c->itut_t35 = itut_t35;
+            memset(c->itut_t35 + c->n_itut_t35, 0, sizeof(*c->itut_t35));
+
+            if (!c->n_itut_t35) {
                 c->itut_t35_ref = dav2d_ref_init(&itut_t35_ctx->ref, c->itut_t35,
                                                  dav2d_picture_free_itut_t35, itut_t35_ctx, 0);
             } else {
@@ -3067,8 +3076,7 @@ ptrdiff_t dav2d_parse_obus(Dav2dContext *const c, Dav2dData *const in) {
             itut_t35_ctx->n_itut_t35 = c->n_itut_t35 + 1;
 
             Dav2dITUTT35 *const itut_t35_metadata = &c->itut_t35[c->n_itut_t35];
-            itut_t35_metadata->payload = dav2d_malloc(ALLOC_OBU_META, payload_size);
-            if (!itut_t35_metadata->payload) return DAV2D_ERR(ENOMEM);
+            itut_t35_metadata->payload = payload;
 
             itut_t35_metadata->country_code = country_code;
             itut_t35_metadata->country_code_extension_byte = country_code_extension_byte;
