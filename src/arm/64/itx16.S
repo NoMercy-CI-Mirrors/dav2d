@@ -997,51 +997,72 @@ function itx_dc_only_16bpc_neon, export=1
         ldr             w11, [sp]     // bitdepth_max
         add             w10, w10, w9
         asr             w10, w10, w8  // dc = (dc + rnd) >> shift
-        fmov            s31, w10
         dup             v30.8h,  w11
-        sqxtn           v31.4h,  v31.4s
-        dup             v31.8h,  v31.h[0]
+        dup             v31.8h,  w10
+
         cmp             w5,  #8
         b.eq            L(itx_dc_only_w8)
         b.lt            L(itx_dc_only_w4)
 
 L(itx_dc_only_w16_y):
-        mov             x9,  x0
-        mov             x11, x0
+        add             x11, x0,  x1
+        add             x12, x0,  x1,  lsl #1
+        add             x13, x11, x1,  lsl #1
+        mov             x14, #0
         mov             w10, w5
 L(itx_dc_only_w16_x):
-        ldr             q0,  [x9], #16
+        ldr             q0,  [x0,  x14]
+        ldr             q1,  [x11, x14]
+        ldr             q2,  [x12, x14]
+        ldr             q3,  [x13, x14]
         subs            w10, w10, #8
         usqadd          v0.8h,   v31.8h
+        usqadd          v1.8h,   v31.8h
+        usqadd          v2.8h,   v31.8h
+        usqadd          v3.8h,   v31.8h
         umin            v0.8h,   v0.8h,   v30.8h
-        str             q0,  [x11], #16
+        umin            v1.8h,   v1.8h,   v30.8h
+        umin            v2.8h,   v2.8h,   v30.8h
+        umin            v3.8h,   v3.8h,   v30.8h
+        str             q0,  [x0,  x14]
+        str             q1,  [x11, x14]
+        str             q2,  [x12, x14]
+        str             q3,  [x13, x14]
+        add             x14, x14, #16
         b.ne            L(itx_dc_only_w16_x)
-        subs            w6,  w6,  #1
-        add             x0,  x0,  x1
+
+        subs            w6,  w6,  #4
+        add             x0,  x0,  x1,  lsl #2
         b.ne            L(itx_dc_only_w16_y)
         ret
 
 L(itx_dc_only_w8):
-        ldr             q0,  [x0]
-        subs            w6,  w6,  #1
+        load_4_strided  q0,  q1,  q2,  q3,  x0,  x9,  x1
+        subs            w6,  w6,  #4
         usqadd          v0.8h,   v31.8h
+        usqadd          v1.8h,   v31.8h
+        usqadd          v2.8h,   v31.8h
+        usqadd          v3.8h,   v31.8h
         umin            v0.8h,   v0.8h,   v30.8h
-        str             q0,  [x0]
-        add             x0,  x0,  x1
+        umin            v1.8h,   v1.8h,   v30.8h
+        umin            v2.8h,   v2.8h,   v30.8h
+        umin            v3.8h,   v3.8h,   v30.8h
+        store_4_strided q0,  q1,  q2,  q3,  x0,  x0,  x1,  1
         b.ne            L(itx_dc_only_w8)
         ret
 
 L(itx_dc_only_w4):
-        ldr             d0,  [x0]
-        ldr             d1,  [x0, x1]
-        subs            w6,  w6,  #2
+        load_4_strided  d0,  d1,  d2,  d3,  x0,  x9,  x1
+        subs            w6,  w6,  #4
         usqadd          v0.4h,   v31.4h
         usqadd          v1.4h,   v31.4h
+        usqadd          v2.4h,   v31.4h
+        usqadd          v3.4h,   v31.4h
         umin            v0.4h,   v0.4h,   v30.4h
         umin            v1.4h,   v1.4h,   v30.4h
-        str             d0,  [x0]
-        str             d1,  [x0, x1]
-        add             x0,  x0,  x1, lsl #1
+        umin            v2.4h,   v2.4h,   v30.4h
+        umin            v3.4h,   v3.4h,   v30.4h
+        store_4_strided d0,  d1,  d2,  d3,  x0,  x0,  x1,  1
         b.ne            L(itx_dc_only_w4)
         ret
 endfunc
