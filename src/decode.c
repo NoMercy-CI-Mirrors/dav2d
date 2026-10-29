@@ -4999,7 +4999,10 @@ int dav2d_decode_frame_init(Dav2dFrameContext *const f) {
         }
         dav2d_free_aligned(f->ts);
         f->ts = dav2d_alloc_aligned(ALLOC_TILE, sizeof(*f->ts) * n_ts, 32);
-        if (!f->ts) return DAV2D_ERR(ENOMEM);
+        if (!f->ts) {
+            f->n_ts = 0;
+            return DAV2D_ERR(ENOMEM);
+        }
         f->n_ts = n_ts;
     }
 
