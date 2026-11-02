@@ -731,6 +731,53 @@ static void check_emuedge(Dav2dMCDSPContext *const c) {
     report("emu_edge");
 }
 
+static void check_put_bilin_clamp(Dav2dMCDSPContext *const c) {
+    ALIGN_STK_64(pixel, c_dst, 32 * 24,);
+    ALIGN_STK_64(pixel, a_dst, 32 * 24,);
+    ALIGN_STK_64(pixel, src_buf, 64 * 32,);
+    const pixel *const src = src_buf + 4 * 64 + 4;
+    const ptrdiff_t src_stride = 64 * sizeof(pixel);
+    const ptrdiff_t dst_stride = 32 * sizeof(pixel);
+
+    declare_func(void, pixel *dst, ptrdiff_t dst_stride,
+                 const pixel *src, ptrdiff_t src_stride,
+                 int w, int h, int mx, int my HIGHBD_DECL_SUFFIX);
+
+    for (int w = 16; w <= 24; w += 8)
+        for (int subpel = 0; subpel < 4; subpel++)
+            if (check_func(c->put_bilin_clamp, "put_bilin_clamp_w%d_%s_%dbpc", w,
+                           (const char *const[4]) { "copy", "h", "v", "hv" }[subpel],
+                           BITDEPTH))
+            {
+                for (int h = 16; h <= 24; h += 8) {
+                    const int mx = subpel & 1 ? 1 + rnd() % 7 : 0;
+                    const int my = subpel & 2 ? 1 + rnd() % 7 : 0;
+#if BITDEPTH == 16
+                    const int bitdepth_max = rnd() & 1 ? 0x3ff : 0xfff;
+#else
+                    const int bitdepth_max = 0xff;
+#endif
+                    for (int i = 0; i < 64 * 32; i++)
+                        src_buf[i] = rnd() & bitdepth_max;
+                    memset(a_dst, 0xff, dst_stride * h);
+                    memset(c_dst, 0xff, dst_stride * h);
+
+                    call_ref(c_dst, dst_stride, src, src_stride, w, h, mx, my
+                             HIGHBD_TAIL_SUFFIX);
+                    call_new(a_dst, dst_stride, src, src_stride, w, h, mx, my
+                             HIGHBD_TAIL_SUFFIX);
+                    checkasm_check_pixel(c_dst, dst_stride, a_dst, dst_stride,
+                                         w, h, "dst");
+                }
+#if BITDEPTH == 16
+                const int bitdepth_max = 0x3ff;
+#endif
+                bench_new(a_dst, dst_stride, src, src_stride, w, w,
+                          subpel & 1 ? 3 : 0, subpel & 2 ? 3 : 0 HIGHBD_TAIL_SUFFIX);
+            }
+    report("put_bilin_clamp");
+}
+
 static void check_morph(Dav2dMCDSPContext *const c) {
     ALIGN_STK_64(pixel, c_dst, 64 * 64,);
     ALIGN_STK_64(pixel, a_dst, 64 * 64 + 4,);
@@ -1001,6 +1048,7 @@ void bitfn(checkasm_check_mc)(void) {
     check_ext_warp4x4(&c);
     check_ext_warp4x4t(&c);
     check_emuedge(&c);
+    check_put_bilin_clamp(&c);
     check_morph(&c);
     check_sad_refine_mv(&c);
     check_opfl_refine_mv(&c);

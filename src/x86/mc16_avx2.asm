@@ -29,6 +29,8 @@
 SECTION_RODATA 64
 
 deint_shuf:     dd 0,  4,  1,  5,  2,  6,  3,  7
+bilin_clamp16_a: db  2,  3,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15
+                db  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15
 pw_8x2048_8x1024: times 8 dw 2048
                   times 8 dw 1024
 pw_1x2048_7x1024: dw 2048
@@ -6080,6 +6082,434 @@ cglobal blend_16bpc, 3, 7, 7, dst, ds, tmp, w, h, mask
     add                dstq, dsq
     dec                  hd
     jg .w64
+    RET
+
+INIT_YMM avx2
+cglobal put_bilin_clamp_16bpc, 4, 7, 6, dst, ds, src, ss, w, h, mxy
+    movifnidn            wd, wm
+    movifnidn            hd, hm
+    mov                mxyd, r6m ; mx
+    sub                srcq, 2
+    test               mxyd, mxyd
+    jnz .h
+    mova                 m4, [bilin_clamp16_a]
+    mov                mxyd, r7m ; my
+    test               mxyd, mxyd
+    jnz .v
+    cmp                  wd, 16
+    jg .copy_w24
+    DEFINE_ARGS dst, ds, src, ss, ss3, h, ds3
+    lea                ss3q, [ssq*3]
+    lea                ds3q, [dsq*3]
+    movu                 m1, [srcq+ssq*0]
+    movu                 m2, [srcq+ssq*1]
+    movu                 m3, [srcq+ssq*2]
+    lea                srcq, [srcq+ss3q]
+    REPX     {pshufb x, m4}, m1, m2, m3
+    mova       [dstq+dsq*0], m1
+    mova       [dstq+dsq*1], m1
+    mova       [dstq+dsq*2], m2
+    mova       [dstq+ds3q ], m3
+    lea                dstq, [dstq+dsq*4]
+    sub                  hd, 8
+.copy_w16_loop:
+    movu                 m0, [srcq+ssq*0]
+    movu                 m1, [srcq+ssq*1]
+    movu                 m2, [srcq+ssq*2]
+    movu                 m3, [srcq+ss3q ]
+    lea                srcq, [srcq+ssq*4]
+    REPX     {pshufb x, m4}, m0, m1, m2, m3
+    mova       [dstq+dsq*0], m0
+    mova       [dstq+dsq*1], m1
+    mova       [dstq+dsq*2], m2
+    mova       [dstq+ds3q ], m3
+    lea                dstq, [dstq+dsq*4]
+    sub                  hd, 4
+    jge .copy_w16_loop
+    RET
+.copy_w24:
+    WIN64_SPILL_XMM       9
+    lea                ss3q, [ssq*3]
+    lea                ds3q, [dsq*3]
+    sub                srcq, ssq ; the top row is doubled
+    movu                 m0, [srcq+ssq*1]
+    movu                xm5, [srcq+ssq*1+32]
+    jmp .copy_w24_start
+.copy_w24_loop:
+    movu                 m0, [srcq+ssq*0]
+    movu                xm5, [srcq+ssq*0+32]
+.copy_w24_start:
+    movu                 m1, [srcq+ssq*1]
+    movu                 m2, [srcq+ssq*2]
+    movu                 m3, [srcq+ss3q ]
+    movu                xm6, [srcq+ssq*1+32]
+    movu                xm7, [srcq+ssq*2+32]
+    movu                xm8, [srcq+ss3q +32]
+    lea                srcq, [srcq+ssq*4]
+    REPX     {pshufb x, m4}, m0, m1, m2, m3
+    mova       [dstq+dsq*0], m0
+    mova       [dstq+dsq*1], m1
+    mova       [dstq+dsq*2], m2
+    mova       [dstq+ds3q ], m3
+    mova    [dstq+dsq*0+32], xm5
+    mova    [dstq+dsq*1+32], xm6
+    mova    [dstq+dsq*2+32], xm7
+    mova    [dstq+ds3q +32], xm8
+    lea                dstq, [dstq+dsq*4]
+    sub                  hd, 4
+    jg .copy_w24_loop
+    RET
+
+    DEFINE_ARGS dst, ds, src, ss, w, h, mxy
+.v:
+    ; (16 * a + my * (b - a) + 8) >> 4 = a + ((my * (b - a) + 8) >> 4)
+    shl                mxyd, 12
+    movd                xm5, mxyd
+    DEFINE_ARGS dst, ds, src, ss, w, h, ds3, ss4
+%if WIN64
+%assign regs_used 8
+    PUSH                 r7
+%endif
+    lea                ds3q, [dsq*3]
+    lea                ss4q, [ssq*4]
+    vpbroadcastw         m5, xm5           ; my << 12
+    sub                  hd, 4
+    cmp                  wd, 16
+    jg .v_w24
+    WIN64_SPILL_XMM      11
+    DEFINE_ARGS dst, ds, src, ss, ss3, h, ds3, ss4
+    movu                 m0, [srcq+ssq*0]
+    lea                ss3q, [ssq*3]
+    pshufb               m0, m4
+    sub                srcq, ssq ; the top row is doubled
+.v_w16_loop:
+    movu                 m1, [srcq+ssq*1]
+    movu                 m2, [srcq+ssq*2]
+    movu                 m3, [srcq+ss3q ]
+    movu                 m6, [srcq+ss4q ]
+    lea                srcq, [srcq+ssq*4]
+    REPX  {pshufb    x, m4}, m1, m2, m3, m6
+    psubw                m7, m1, m0
+    psubw                m8, m2, m1
+    psubw                m9, m3, m2
+    psubw               m10, m6, m3
+    REPX  {pmulhrsw  x, m5}, m7, m8, m9, m10
+    paddw                m0, m7
+    paddw                m1, m8
+    paddw                m2, m9
+    paddw                m3, m10
+    mova       [dstq+dsq*0], m0
+    mova       [dstq+dsq*1], m1
+    mova       [dstq+dsq*2], m2
+    mova       [dstq+ds3q ], m3
+    lea                dstq, [dstq+dsq*4]
+    mova                 m0, m6
+    sub                  hd, 4
+    jg .v_w16_loop
+    mov                ss4q, ss3q ; the bottom row is doubled
+    jz .v_w16_loop
+    RET
+.v_w24:
+    WIN64_SPILL_XMM      16
+    ; pixels 16-23 of 2 rows are in the 2 lanes of one register
+    movu                 m0, [srcq+ssq*0+ 0]
+    vbroadcasti128       m1, [srcq+ssq*0+32]
+    lea                ss3q, [ssq*3]
+    sub                srcq, ssq ; the top row is doubled
+.v_w24_loop:
+    movu                 m2, [srcq+ssq*1+ 0]
+    movu                 m6, [srcq+ssq*2+ 0]
+    movu                 m8, [srcq+ss3q + 0]
+    movu                m10, [srcq+ss4q + 0]
+    movu                xm3, [srcq+ssq*1+32]
+    vinserti128          m3, [srcq+ssq*2+32], 1 ; 1 | 2
+    movu                xm7, [srcq+ss3q +32]
+    vinserti128          m7, [srcq+ss4q +32], 1 ; 3 | 4
+    lea                srcq, [srcq+ssq*4]
+    vperm2i128           m1, m3, 0x21           ; 0 | 1
+    vperm2i128           m9, m3, m7, 0x21       ; 2 | 3
+    psubw               m12, m2, m0
+    psubw               m13, m6, m2
+    psubw               m14, m8, m6
+    psubw               m15, m10, m8
+    psubw                m3, m1
+    psubw               m11, m7, m9
+    REPX  {pmulhrsw  x, m5}, m12, m13, m14, m15, m3, m11
+    paddw                m0, m12
+    paddw                m2, m13
+    paddw                m6, m14
+    paddw                m8, m15
+    paddw                m1, m3
+    paddw                m9, m11
+    REPX  {pshufb    x, m4}, m0, m2, m6, m8
+    mova    [dstq+dsq*0+ 0], m0
+    mova    [dstq+dsq*0+32], xm1
+    mova    [dstq+dsq*1+ 0], m2
+    vextracti128 [dstq+dsq*1+32], m1, 1
+    mova    [dstq+dsq*2+ 0], m6
+    mova    [dstq+dsq*2+32], xm9
+    mova    [dstq+ds3q + 0], m8
+    vextracti128 [dstq+ds3q +32], m9, 1
+    lea                dstq, [dstq+dsq*4]
+    mova                 m0, m10
+    mova                 m1, m7
+    sub                  hd, 4
+    jg .v_w24_loop
+    mov                ss4q, ss3q ; the bottom row is doubled
+    jz .v_w24_loop
+    RET
+%if WIN64
+%assign regs_used 7
+    RESET_STACK_STATE
+%ifidn rstk, rsp
+%assign stack_offset stack_offset-gprsize
+%endif
+%endif
+
+    DEFINE_ARGS dst, ds, src, ss, w, h, mxy
+.h:
+    movd                xm5, mxyd
+    mov                mxyd, r7m ; my
+    vpbroadcastw         m5, xm5
+    test               mxyd, mxyd
+    jnz .hv
+    ; 12-bit is rounded twice, which the hv code does with my = 0
+    test          dword r8m, 0x800
+    jnz .hv
+    ; (16 * a + mx * (b - a) + 8) >> 4 = a + ((mx * (b - a) + 8) >> 4); a is
+    ; loaded from 1 pixel to the left, so pixel 0 uses 0x7fff, which gives b,
+    ; and the clamped last pixel uses 0, which gives a
+    movd                xm3, [pd_32768]
+    psllw                m5, 12            ; mx << 12
+    psrldq               m4, m5, 2         ; pixels 16-23 of 2 rows, last 0
+    psubsw               m3, m5, m3        ; pixels 0-15, first 0x7fff
+    cmp                  wd, 16
+    jg .h_w24
+    WIN64_SPILL_XMM       9
+    DEFINE_ARGS dst, ds, src, ss, ss3, h, ds3
+    vpblendd             m5, m3, m4, 0x80  ; first 0x7fff, last 0
+    movu                 m0, [srcq+ssq*0+0]
+    movu                 m1, [srcq+ssq*0+2]
+    lea                ss3q, [ssq*3]
+    lea                ds3q, [dsq*3]
+    sub                srcq, ssq ; the top row is doubled
+    jmp .h_w16_start
+.h_w16_loop:
+    movu                 m0, [srcq+ssq*0+0]
+    movu                 m1, [srcq+ssq*0+2]
+.h_w16_start:
+    movu                 m2, [srcq+ssq*1+0]
+    movu                 m3, [srcq+ssq*1+2]
+    movu                 m4, [srcq+ssq*2+0]
+    movu                 m6, [srcq+ssq*2+2]
+    movu                 m7, [srcq+ss3q +0]
+    movu                 m8, [srcq+ss3q +2]
+    lea                srcq, [srcq+ssq*4]
+    psubw                m1, m0
+    psubw                m3, m2
+    psubw                m6, m4
+    psubw                m8, m7
+    REPX  {pmulhrsw  x, m5}, m1, m3, m6, m8
+    paddw                m0, m1
+    paddw                m2, m3
+    paddw                m4, m6
+    paddw                m7, m8
+    mova       [dstq+dsq*0], m0
+    mova       [dstq+dsq*1], m2
+    mova       [dstq+dsq*2], m4
+    mova       [dstq+ds3q ], m7
+    lea                dstq, [dstq+dsq*4]
+    sub                  hd, 4
+    jg .h_w16_loop
+    RET
+.h_w24:
+    WIN64_SPILL_XMM       8
+    ; 2 rows in 3 registers: [0 | 1] for pixels 0-15, [0 | 1] for 16-23
+    movu                 m0, [srcq+ssq*0+ 0]
+    movu                 m1, [srcq+ssq*0+ 2]
+    movu                xm2, [srcq+ssq*0+32]
+    movu                xm5, [srcq+ssq*0+34]
+    lea                ss3q, [ssq*3]
+    lea                ds3q, [dsq*3]
+    sub                srcq, ssq ; the top row is doubled
+    jmp .h_w24_start
+.h_w24_loop:
+    movu                 m0, [srcq+ssq*0+ 0]
+    movu                 m1, [srcq+ssq*0+ 2]
+    movu                xm2, [srcq+ssq*0+32]
+    movu                xm5, [srcq+ssq*0+34]
+.h_w24_start:
+    movu                 m6, [srcq+ssq*1+ 0]
+    movu                 m7, [srcq+ssq*1+ 2]
+    vinserti128          m2, [srcq+ssq*1+32], 1
+    vinserti128          m5, [srcq+ssq*1+34], 1
+    psubw                m1, m0
+    psubw                m7, m6
+    psubw                m5, m2
+    pmulhrsw             m1, m3
+    pmulhrsw             m7, m3
+    pmulhrsw             m5, m4
+    paddw                m0, m1
+    paddw                m6, m7
+    paddw                m2, m5
+    mova    [dstq+dsq*0+ 0], m0
+    mova    [dstq+dsq*0+32], xm2
+    mova    [dstq+dsq*1+ 0], m6
+    vextracti128 [dstq+dsq*1+32], m2, 1
+    movu                 m0, [srcq+ssq*2+ 0]
+    movu                 m1, [srcq+ssq*2+ 2]
+    movu                xm2, [srcq+ssq*2+32]
+    movu                xm5, [srcq+ssq*2+34]
+    movu                 m6, [srcq+ss3q + 0]
+    movu                 m7, [srcq+ss3q + 2]
+    vinserti128          m2, [srcq+ss3q +32], 1
+    vinserti128          m5, [srcq+ss3q +34], 1
+    lea                srcq, [srcq+ssq*4]
+    psubw                m1, m0
+    psubw                m7, m6
+    psubw                m5, m2
+    pmulhrsw             m1, m3
+    pmulhrsw             m7, m3
+    pmulhrsw             m5, m4
+    paddw                m0, m1
+    paddw                m6, m7
+    paddw                m2, m5
+    mova    [dstq+dsq*2+ 0], m0
+    mova    [dstq+dsq*2+32], xm2
+    mova    [dstq+ds3q + 0], m6
+    vextracti128 [dstq+ds3q +32], m2, 1
+    lea                dstq, [dstq+dsq*4]
+    sub                  hd, 4
+    jg .h_w24_loop
+    RET
+
+    DEFINE_ARGS dst, ds, src, ss, w, h, mxy
+.hv:
+    ; entered from .h before its spills, and r8m is read below
+    RESET_STACK_STATE
+    ; mid = (16 * a + mx * (b - a) + rnd) >> (4 - intermediate_bits), which is
+    ; ((8 - mx) * a + mx * b + 1) >> 1 for 12-bit and (the same with 4x the
+    ; coefficients, which is exact) 2x that for 10-bit
+    ; (16 * mid0 + my * (mid1 - mid0) + rnd) >> (4 + intermediate_bits)
+    ; = (mid0 + ((my * (mid1 - mid0)) >> 4) + rnd) >> intermediate_bits
+    shl                mxyd, 12
+    movd                xm0, mxyd
+    vpbroadcastd         m1, [pw_16]
+    vpbroadcastw         m0, xm0           ; my << 12
+    psrlw                m1, 1             ; 8
+    vpbroadcastd         m2, [pw_8192]
+    pxor                xm3, xm3
+    test          dword r8m, 0x800
+    jnz .hv_12bpc
+    psllw                m5, 2
+    psllw                m1, 2
+    psrlw                m2, 2             ; pw_2048
+.hv_12bpc:
+    ; a is loaded from 1 pixel to the left, so pixel 0 uses factors (0, 8),
+    ; which give b, and the clamped last pixel uses (8, 0), which give a
+    vpblendw             m4, m5, m1, 0x01
+    vpblendw             m3, m5, m3, 0x80  ; b factors for pixels 16-23 of 2 rows
+    vpblendd             m5, m4, 0x01      ; b factors for pixels 0-15
+    sub                  hd, 2
+    cmp                  wd, 16
+    DEFINE_ARGS dst, ds, src, ss, ss2, h
+    lea                ss2q, [ssq*2]
+    jg .hv_w24
+    WIN64_SPILL_XMM      10
+    vpblendd             m5, m3, 0x80      ; b factors
+    psubw                m4, m1, m5        ; a factors
+    pxor                xm6, xm6
+    movu                 m1, [srcq+ssq*0+0]
+    movu                 m3, [srcq+ssq*0+2]
+    sub                srcq, ssq ; the top row is doubled
+    pmullw               m1, m4
+    pmullw               m3, m5
+    paddw                m1, m3
+    pavgw                m1, m6
+.hv_w16_loop:
+    movu                 m3, [srcq+ssq*1+0]
+    movu                 m7, [srcq+ssq*1+2]
+    movu                 m8, [srcq+ss2q +0]
+    movu                 m9, [srcq+ss2q +2]
+    lea                srcq, [srcq+ssq*2]
+    REPX  {pmullw    x, m4}, m3, m8
+    REPX  {pmullw    x, m5}, m7, m9
+    paddw                m3, m7
+    paddw                m8, m9
+    REPX  {pavgw     x, m6}, m3, m8
+    psubw                m7, m3, m1
+    psubw                m9, m8, m3
+    REPX  {paddw     x, x}, m7, m9
+    REPX  {pmulhw    x, m0}, m7, m9
+    paddw                m1, m7
+    paddw                m3, m9
+    REPX  {pmulhrsw  x, m2}, m1, m3
+    mova       [dstq+dsq*0], m1
+    mova       [dstq+dsq*1], m3
+    lea                dstq, [dstq+dsq*2]
+    mova                 m1, m8
+    sub                  hd, 2
+    jg .hv_w16_loop
+    mov                ss2q, ssq ; the bottom row is doubled
+    jz .hv_w16_loop
+    RET
+.hv_w24:
+    WIN64_SPILL_XMM      15
+    ; pixels 16-23 of 2 rows are in the 2 lanes of one register
+    psubw                m4, m1, m5        ; a factors for pixels 0-15
+    psubw                m1, m3            ; a factors for pixels 16-23
+    pxor                xm6, xm6
+    movu                 m7, [srcq+ssq*0+ 0]
+    movu                 m9, [srcq+ssq*0+ 2]
+    vbroadcasti128       m8, [srcq+ssq*0+32]
+    vbroadcasti128      m10, [srcq+ssq*0+34]
+    sub                srcq, ssq ; the top row is doubled
+    pmullw               m7, m4
+    pmullw               m8, m1
+    pmullw               m9, m5
+    pmullw              m10, m3
+    paddw                m7, m9
+    paddw                m8, m10
+    REPX  {pavgw     x, m6}, m7, m8
+.hv_w24_loop:
+    movu                 m9, [srcq+ssq*1+ 0]
+    movu                m11, [srcq+ssq*1+ 2]
+    movu                m12, [srcq+ss2q + 0]
+    movu                m13, [srcq+ss2q + 2]
+    movu               xm10, [srcq+ssq*1+32]
+    vinserti128         m10, [srcq+ss2q +32], 1
+    movu               xm14, [srcq+ssq*1+34]
+    vinserti128         m14, [srcq+ss2q +34], 1
+    lea                srcq, [srcq+ssq*2]
+    REPX  {pmullw    x, m4}, m9, m12
+    REPX  {pmullw    x, m5}, m11, m13
+    pmullw              m10, m1
+    pmullw              m14, m3
+    paddw                m9, m11
+    paddw               m12, m13
+    paddw               m10, m14
+    REPX  {pavgw     x, m6}, m9, m12, m10
+    vperm2i128           m8, m10, 0x21 ; previous | 0
+    psubw               m11, m9, m7
+    psubw               m13, m12, m9
+    psubw               m14, m10, m8
+    REPX  {paddw     x, x}, m11, m13, m14
+    REPX  {pmulhw    x, m0}, m11, m13, m14
+    paddw                m7, m11
+    paddw                m9, m13
+    paddw                m8, m14
+    REPX  {pmulhrsw  x, m2}, m7, m9, m8
+    mova    [dstq+dsq*0+ 0], m7
+    mova    [dstq+dsq*0+32], xm8
+    mova    [dstq+dsq*1+ 0], m9
+    vextracti128 [dstq+dsq*1+32], m8, 1
+    lea                dstq, [dstq+dsq*2]
+    mova                 m7, m12
+    mova                 m8, m10
+    sub                  hd, 2
+    jg .hv_w24_loop
+    mov                ss2q, ssq ; the bottom row is doubled
+    jz .hv_w24_loop
     RET
 
 cglobal emu_edge_16bpc, 10, 13, 1, bw, bh, iw, ih, x, y, dst, dstride, src, sstride, \

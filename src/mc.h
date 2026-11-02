@@ -224,6 +224,11 @@ typedef struct Dav2dMCDSPContext {
     ext_warp4x4_scaled_fn ext_warp4x4_scaled;
     ext_warp4x4t_scaled_fn ext_warp4x4t_scaled;
     emu_edge_fn emu_edge;
+    // bilinear mc of a w x h (w and h are 16 or 24) block at position -1,-1
+    // relative to src, where pixel coordinates are clamped to the (w-1)x(h-1)
+    // window at src. Implementations may read (but won't use) up to 32 pixels
+    // from src-1 on rows 0..h-2.
+    mc_fn put_bilin_clamp;
     morph_fn morph;
     opfl_refine_mv_fn opfl_refine_mv;
     sad_refine_mv_fn sad_refine_mv;

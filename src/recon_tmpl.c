@@ -1648,7 +1648,6 @@ static void mc(Dav2dTaskContext *const t,
         const int mx = mvx & (15 >> !ss_hor), my = mvy & (15 >> !ss_ver);
         const int dx = bx * h_mul + (mvx >> (3 + ss_hor));
         const int dy = by * v_mul + (mvy >> (3 + ss_ver));
-
         const int xr = !mx ? 0 : filter == DAV2D_FILTER_BILINEAR ? 1 :
                        bw4 * h_mul <= 4 ? 2 : 4;
         const int yb = !my ? 0 : filter == DAV2D_FILTER_BILINEAR ? 1 :
@@ -1746,6 +1745,37 @@ static void mc(Dav2dTaskContext *const t,
                                           f->svc[refidx][1].step
                                           HIGHBD_CALL_SUFFIX);
         }
+    }
+}
+
+static void mc_smvr(Dav2dTaskContext *const t,
+                    pixel *dst8, const ptrdiff_t dst_stride,
+                    const int bw4, const int bh4,
+                    const int bx, const int by,
+                    const mv mv, const Dav2dThreadPicture *const refp,
+                    const Av2Block *const b, const int left, const int top)
+{
+    const Dav2dFrameContext *const f = t->f;
+    const int w = f->bw * 4, h = f->bh * 4;
+    const int bw = bw4 * 4, bh = bh4 * 4;
+
+    assert((bw4 == 4 || bw4 == 6) && (bh4 == 4 || bh4 == 6));
+    assert(left == bx * 4 + (mv.x >> 3) - 3 && top == by * 4 + (mv.y >> 3) - 3);
+    assert(refp->p.p.w == f->cur.p.p.w && refp->p.p.h == f->cur.p.p.h);
+
+    if (left > 0 && left + 31 <= w && top >= 0 && top + bh - 1 <= h) {
+        const ptrdiff_t ref_stride = refp->p.stride[0];
+        f->dsp->mc.put_bilin_clamp(dst8, dst_stride,
+                                   ((const pixel *) refp->p.data[0]) +
+                                       top * PXSTRIDE(ref_stride) + left,
+                                   ref_stride, bw, bh, mv.x & 7, mv.y & 7
+                                   HIGHBD_CALL_SUFFIX);
+    } else {
+        mc(t, dst8, NULL, dst_stride, bw4, bh4, bx, by, 0,
+           (union mv) { .y = mv.y - 32, .x = mv.x - 32 }, refp, b,
+           DAV2D_FILTER_BILINEAR,
+           iclip(left, 0, w - 1), iclip(left + bw - 1, 1, w),
+           iclip(top, 0, h - 1), iclip(top + bh - 1, 1, h));
     }
 }
 
@@ -2282,12 +2312,9 @@ static int tip_pred(Dav2dTaskContext *const t,
             if (opfl || refine) {
                 // refinement
                 for (int i = 0; i < 2; i++)
-                    mc(t, p[i], NULL, p_stride,
-                       step + 2, step + 2, t->bx + x, t->by + y, 0,
-                       (union mv) { .y = cmv[i].y - 32, .x = cmv[i].x - 32 },
-                       refp[i], b, DAV2D_FILTER_BILINEAR,
-                       iclip(left[i], 0, w - 1), iclip(left[i] + 7 + step * 4, 1, w),
-                       iclip(top[i], 0, h - 1), iclip(top[i] + 7 + step * 4, 1, h));
+                    mc_smvr(t, p[i], p_stride, step + 2, step + 2,
+                            t->bx + x, t->by + y, cmv[i], refp[i], b,
+                            left[i], top[i]);
                 int dy, dx;
                 if (refine) {
                     struct OpflOffset o;
@@ -2419,12 +2446,9 @@ static int opfl_pred(Dav2dTaskContext *const t,
             for (int x = 0; x < w4; x += sw4) {
                 const ptrdiff_t off_x8 = (bx4 + x) >> 1;
                 for (int n = 0; n < 2; n++)
-                    mc(t, p[n], NULL, p_stride, sw4 + 2, sh4 + 2,
-                       t->bx + x, t->by + y, 0,
-                       (union mv) { .y = b->mv[n].y - 32, .x = b->mv[n].x - 32 },
-                       refp[n], b, DAV2D_FILTER_BILINEAR,
-                       iclip(left[n], 0, w - 1), iclip(left[n] + 4 * sw4 + 7, 1, w),
-                       iclip(top[n], 0, h - 1), iclip(top[n] + 4 * sh4 + 7, 1, h));
+                    mc_smvr(t, p[n], p_stride, sw4 + 2, sh4 + 2,
+                            t->bx + x, t->by + y, b->mv[n], refp[n], b,
+                            left[n], top[n]);
                 struct OpflOffset o;
                 f->dsp->mc.sad_refine_mv(p[0], p_stride, p[1], p_stride,
                                          sw4 * 4, sh4 * 4, b->refine_mv == 2,

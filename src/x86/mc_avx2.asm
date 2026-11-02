@@ -36,6 +36,12 @@ subpel_h_shuf4: db  0,  1,  2,  3,  1,  2,  3,  4,  8,  9, 10, 11,  9, 10, 11, 1
                 db  2,  3,  4,  5,  3,  4,  5,  6, 10, 11, 12, 13, 11, 12, 13, 14
 pw_8x2048_8x1024: times 8 dw 2048
                   times 8 dw 1024
+bilin_clamp_copy: db 1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+                  db 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+bilin_clamp_h:    db 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8
+                  db 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 7
+                  db 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8
+                  db 8, 9, 9,10,10,11,11,12,12,13,13,14,14,15,15,15
 subpel_h_shufA: db  0,  1,  2,  3,  1,  2,  3,  4,  2,  3,  4,  5,  3,  4,  5,  6
 subpel_h_shufB: db  4,  5,  6,  7,  5,  6,  7,  8,  6,  7,  8,  9,  7,  8,  9, 10
 subpel_h_shufC: db  8,  9, 10, 11,  9, 10, 11, 12, 10, 11, 12, 13, 11, 12, 13, 14
@@ -83,6 +89,7 @@ pw_258:   times 2 dw 258
 pw_512:   times 2 dw 512
 pw_1024:  times 2 dw 1024
 pw_2048:  times 2 dw 2048
+pw_4096:  times 2 dw 4096
 pw_6903:  times 2 dw 6903
 pw_8192:  times 2 dw 8192
 pw_16384: times 2 dw 16384
@@ -5780,6 +5787,356 @@ cglobal blend_8bpc, 3, 7, 7, dst, ds, tmp, w, h, mask
     dec                  hd
     jg .w64
     RET
+
+INIT_YMM avx2
+cglobal put_bilin_clamp_8bpc, 4, 7, 6, dst, ds, src, ss, w, h, mxy
+    movifnidn            wd, wm
+    movifnidn            hd, hm
+    mov                mxyd, r6m ; mx
+    dec                srcq
+    test               mxyd, mxyd
+    jnz .h
+    mov                mxyd, r7m ; my
+    test               mxyd, mxyd
+    jnz .v
+
+    DEFINE_ARGS dst, ds, src, ss, ss3, h, ds3
+    ; w16 and w24 are both copied as w32, since rows are at least 32 bytes apart
+    lea                ss3q, [ssq*3]
+    lea                ds3q, [dsq*3]
+    mova                 m4, [bilin_clamp_copy]
+    movu                 m1, [srcq+ssq*0]
+    movu                 m2, [srcq+ssq*1]
+    movu                 m3, [srcq+ssq*2]
+    lea                srcq, [srcq+ss3q]
+    REPX     {pshufb x, m4}, m1, m2, m3
+    mova       [dstq+dsq*0], m1
+    mova       [dstq+dsq*1], m1
+    mova       [dstq+dsq*2], m2
+    mova       [dstq+ds3q ], m3
+    lea                dstq, [dstq+dsq*4]
+    sub                  hd, 8
+.copy_loop:
+    movu                 m0, [srcq+ssq*0]
+    movu                 m1, [srcq+ssq*1]
+    movu                 m2, [srcq+ssq*2]
+    movu                 m3, [srcq+ss3q ]
+    lea                srcq, [srcq+ssq*4]
+    REPX     {pshufb x, m4}, m0, m1, m2, m3
+    mova       [dstq+dsq*0], m0
+    mova       [dstq+dsq*1], m1
+    mova       [dstq+dsq*2], m2
+    mova       [dstq+ds3q ], m3
+    lea                dstq, [dstq+dsq*4]
+    sub                  hd, 4
+    jge .copy_loop
+    RET
+
+    DEFINE_ARGS dst, ds, src, ss, w, h, mxy
+.v:
+    imul               mxyd, 255
+    vpbroadcastd         m5, [pw_4096]
+    add                mxyd, 8
+    movd                xm4, mxyd
+    vpbroadcastw         m4, xm4
+
+    sub                  hd, 4
+    cmp                  wd, 16
+    jg .v_w24
+
+    WIN64_SPILL_XMM      10
+    DEFINE_ARGS dst, ds, src, ss, ss3, h, ds3
+    vbroadcasti128       m6, [bilin_clamp_copy]
+    vbroadcasti128       m0, [srcq+ssq*0] ; 0 0
+    lea                ss3q, [ssq*3]
+    lea                ds3q, [dsq*3]
+    sub                srcq, ssq ; the top row is doubled
+.loop_v_w16:
+    vbroadcasti128       m3, [srcq+ssq*1]
+    vpblendd             m2, m3, m0, 0x0f ; 0 1
+    vbroadcasti128       m0, [srcq+ssq*4]
+.loop_v_w16_last:
+    vbroadcasti128       m7, [srcq+ssq*2]
+    vbroadcasti128       m8, [srcq+ss3q ]
+    vpblendd             m3, m7, 0xf0     ; 1 2
+    vpblendd             m7, m8, 0xf0     ; 2 3
+    vpblendd             m8, m0, 0xf0     ; 3 4
+    punpcklbw            m1, m2, m3
+    punpckhbw            m2, m3
+    punpcklbw            m9, m7, m8
+    punpckhbw            m7, m8
+    REPX  {pmaddubsw x, m4}, m1, m2, m9, m7
+    REPX  {pmulhrsw  x, m5}, m1, m2, m9, m7
+    packuswb             m1, m2
+    packuswb             m9, m7
+    REPX  {pshufb    x, m6}, m1, m9
+    movu         [dstq+dsq*0], xm1
+    vextracti128 [dstq+dsq*1], m1, 1
+    movu         [dstq+dsq*2], xm9
+    vextracti128 [dstq+ds3q ], m9, 1
+    lea                srcq, [srcq+ssq*4]
+    lea                dstq, [dstq+dsq*4]
+    sub                  hd, 4
+    jg .loop_v_w16
+    jz .v_w16_last
+    RET
+.v_w16_last:
+    vbroadcasti128       m3, [srcq+ssq*1]
+    vpblendd             m2, m3, m0, 0x0f ; 0 1
+    vbroadcasti128       m0, [srcq+ss3q ] ; 3 3, the bottom row is doubled
+    jmp .loop_v_w16_last
+
+.v_w24:
+    WIN64_SPILL_XMM       8
+    DEFINE_ARGS dst, ds, src, ss, ss2, h
+    mova                 m6, [bilin_clamp_copy]
+    movu                 m0, [srcq+ssq*0]
+    lea                ss2q, [ssq*2]
+    add                  hd, 2
+    sub                srcq, ssq ; the top row is doubled
+.v_w24_loop:
+    movu                 m1, [srcq+ssq*1]
+    movu                 m3, [srcq+ss2q ]
+    lea                srcq, [srcq+ssq*2]
+    punpcklbw            m2, m0, m1       ; 0 1
+    punpckhbw           xm0, xm1
+    punpcklbw            m7, m1, m3       ; 1 2
+    punpckhbw           xm1, xm3
+    REPX  {pmaddubsw x, m4}, m2, m7
+    REPX  {pmaddubsw x, xm4}, xm0, xm1
+    REPX  {pmulhrsw  x, m5}, m2, m7
+    REPX  {pmulhrsw  x, xm5}, xm0, xm1
+    packuswb             m2, m0
+    packuswb             m7, m1
+    REPX  {pshufb    x, m6}, m2, m7
+    mova       [dstq+dsq*0], m2
+    mova       [dstq+dsq*1], m7
+    lea                dstq, [dstq+dsq*2]
+    mova                 m0, m3
+    sub                  hd, 2
+    jg .v_w24_loop
+    mov                ss2q, ssq ; the bottom row is doubled
+    jz .v_w24_loop
+    RET
+
+    DEFINE_ARGS dst, ds, src, ss, w, h, mxy
+
+.h:
+    imul               mxyd, 255
+    add                mxyd, 8
+    movd                xm4, mxyd
+    vpbroadcastw         m4, xm4
+    mov                mxyd, r7m ; my
+    test               mxyd, mxyd
+    jnz .hv
+    vpbroadcastd         m5, [pw_4096]
+    cmp                  wd, 16
+    jg .h_w24
+    WIN64_SPILL_XMM       8
+    DEFINE_ARGS dst, ds, src, ss, ss3, h, ds3
+    vbroadcasti128       m7, [bilin_clamp_h+16*0]
+    vbroadcasti128       m6, [bilin_clamp_h+16*3]
+    lea                ss3q, [ssq*3]
+    lea                ds3q, [dsq*3]
+    sub                srcq, ssq ; the top row is doubled
+    vbroadcasti128       m0, [srcq+ssq*1]
+    jmp .h_w16_start
+.h_w16_loop:
+    movu                xm0, [srcq+ssq*0]
+    vinserti128          m0, [srcq+ssq*1], 1
+.h_w16_start:
+    movu                xm1, [srcq+ssq*2]
+    vinserti128          m1, [srcq+ss3q ], 1
+    lea                srcq, [srcq+ssq*4]
+    pshufb               m2, m0, m6
+    pshufb               m0, m7
+    pshufb               m3, m1, m6
+    pshufb               m1, m7
+    REPX  {pmaddubsw x, m4}, m0, m2, m1, m3
+    REPX  {pmulhrsw  x, m5}, m0, m2, m1, m3
+    packuswb             m0, m2
+    packuswb             m1, m3
+    movu         [dstq+dsq*0], xm0
+    vextracti128 [dstq+dsq*1], m0, 1
+    movu         [dstq+dsq*2], xm1
+    vextracti128 [dstq+ds3q ], m1, 1
+    lea                dstq, [dstq+dsq*4]
+    sub                  hd, 4
+    jg .h_w16_loop
+    RET
+.h_w24:
+    WIN64_SPILL_XMM      12
+    mova                 m7, [bilin_clamp_h+16*0]
+    mova                xm6, [bilin_clamp_h+16*2]
+    movu                 m0, [srcq+8*0]
+    movu                xm1, [srcq+8*1]
+    lea                ss3q, [ssq*3]
+    lea                ds3q, [dsq*3]
+    sub                srcq, ssq ; the top row is doubled
+    jmp .h_w24_start
+.h_w24_loop:
+    movu                 m0, [srcq+ssq*0+8*0]
+    movu                xm1, [srcq+ssq*0+8*1]
+.h_w24_start:
+    movu                 m2, [srcq+ssq*1+8*0]
+    movu                xm3, [srcq+ssq*1+8*1]
+    movu                 m8, [srcq+ssq*2+8*0]
+    movu                xm9, [srcq+ssq*2+8*1]
+    movu                m10, [srcq+ss3q +8*0]
+    movu               xm11, [srcq+ss3q +8*1]
+    lea                srcq, [srcq+ssq*4]
+    REPX  {pshufb    x, m7}, m0, m2, m8, m10
+    REPX  {pshufb    x, xm6}, xm1, xm3, xm9, xm11
+    REPX  {pmaddubsw x, m4}, m0, m2, m8, m10
+    REPX  {pmaddubsw x, xm4}, xm1, xm3, xm9, xm11
+    REPX  {pmulhrsw  x, m5}, m0, m2, m8, m10
+    REPX  {pmulhrsw  x, xm5}, xm1, xm3, xm9, xm11
+    packuswb             m0, m1
+    packuswb             m2, m3
+    packuswb             m8, m9
+    packuswb            m10, m11
+    mova       [dstq+dsq*0], m0
+    mova       [dstq+dsq*1], m2
+    mova       [dstq+dsq*2], m8
+    mova       [dstq+ds3q ], m10
+    lea                dstq, [dstq+dsq*4]
+    sub                  hd, 4
+    jg .h_w24_loop
+    RET
+
+    DEFINE_ARGS dst, ds, src, ss, w, h, mxy
+.hv:
+    shl                mxyd, 12
+    movd                xm3, mxyd
+    psllw                m4, 3             ; (64 - 8 * mx, 8 * mx)
+    vpbroadcastw         m3, xm3           ; my << 12
+    vpbroadcastd         m5, [pw_512]
+    cmp                  wd, 16
+    jg .hv_w24
+    WIN64_SPILL_XMM      13
+    DEFINE_ARGS dst, ds, src, ss, ss3, h, ds3
+    ; rows are processed in pairs k and k + 2, one per lane
+    vbroadcasti128       m7, [bilin_clamp_h+16*0]
+    vbroadcasti128       m6, [bilin_clamp_h+16*3]
+    vbroadcasti128       m1, [srcq+ssq*0]
+    lea                ss3q, [ssq*3]
+    lea                ds3q, [dsq*3]
+    sub                srcq, ssq ; the top row is doubled
+    pshufb               m0, m1, m7
+    pshufb               m1, m6
+    pmaddubsw            m0, m4            ; 0 0
+    pmaddubsw            m1, m4
+    sub                  hd, 4
+.hv_w16_loop:
+    movu                xm8, [srcq+ssq*2]
+    vinserti128          m8, [srcq+ssq*4], 1
+.hv_w16_loop_b:
+    movu                xm2, [srcq+ssq*1]
+    vinserti128          m2, [srcq+ss3q ], 1
+    lea                srcq, [srcq+ssq*4]
+    pshufb              m10, m8, m6
+    pshufb               m8, m7
+    pshufb               m9, m2, m6
+    pshufb               m2, m7
+    REPX  {pmaddubsw x, m4}, m8, m10, m2, m9 ; 2 4, 1 3
+    vperm2i128           m0, m0, m8, 0x21  ; 0 2
+    vperm2i128           m1, m1, m10, 0x21
+    psubw               m11, m2, m0
+    psubw               m12, m9, m1
+    REPX  {pmulhrsw  x, m3}, m11, m12
+    paddw                m0, m11
+    paddw                m1, m12
+    psubw               m11, m8, m2
+    psubw               m12, m10, m9
+    REPX  {pmulhrsw  x, m3}, m11, m12
+    paddw               m11, m2
+    paddw               m12, m9
+    REPX  {pmulhrsw  x, m5}, m0, m1, m11, m12
+    packuswb             m0, m1
+    packuswb            m11, m12
+    movu         [dstq+dsq*0], xm0
+    movu         [dstq+dsq*1], xm11
+    vextracti128 [dstq+dsq*2], m0, 1
+    vextracti128 [dstq+ds3q ], m11, 1
+    lea                dstq, [dstq+dsq*4]
+    mova                 m0, m8
+    mova                 m1, m10
+    sub                  hd, 4
+    jg .hv_w16_loop
+    jz .hv_w16_bottom
+    RET
+.hv_w16_bottom:
+    movu                xm8, [srcq+ssq*2]
+    vinserti128          m8, [srcq+ss3q ], 1 ; the bottom row is doubled
+    jmp .hv_w16_loop_b
+.hv_w24:
+    WIN64_SPILL_XMM      16
+    ; .a/.c = pixels 0-7/16-23 in the 2 lanes of a ymm, one row per ymm;
+    ; .b = pixels 8-15, rows k and k + 2 in the 2 lanes of a ymm
+    mova                 m7, [bilin_clamp_h+16*0]
+    vbroadcasti128       m6, [bilin_clamp_h+16*2]
+    movu                 m0, [srcq+8*0]
+    vbroadcasti128       m1, [srcq+8*1]
+    lea                ss3q, [ssq*3]
+    lea                ds3q, [dsq*3]
+    sub                srcq, ssq ; the top row is doubled
+    pshufb               m0, m7
+    pshufb               m1, m6
+    pmaddubsw            m0, m4            ; 0.a 0.c
+    pmaddubsw            m1, m4            ; 0.b 0.b
+    sub                  hd, 4
+.hv_w24_loop:
+    movu                m11, [srcq+ssq*4+8*0]
+    movu               xm12, [srcq+ssq*2+8*1]
+    vinserti128         m12, [srcq+ssq*4+8*1], 1
+.hv_w24_loop_b:
+    movu                 m2, [srcq+ssq*1+8*0]
+    movu                 m9, [srcq+ssq*2+8*0]
+    movu                m10, [srcq+ss3q +8*0]
+    movu                xm8, [srcq+ssq*1+8*1]
+    vinserti128          m8, [srcq+ss3q +8*1], 1
+    lea                srcq, [srcq+ssq*4]
+    REPX  {pshufb    x, m7}, m2, m9, m10, m11
+    REPX  {pshufb    x, m6}, m8, m12
+    REPX  {pmaddubsw x, m4}, m2, m9, m10, m11, m8, m12 ; 1.b 3.b, 2.b 4.b
+    vperm2i128           m1, m1, m12, 0x21 ; 0.b 2.b
+    psubw               m13, m8, m1
+    psubw               m14, m12, m8
+    psubw               m15, m2, m0
+    REPX  {pmulhrsw  x, m3}, m13, m14, m15
+    paddw                m1, m13           ; 0.b 2.b
+    paddw                m8, m14           ; 1.b 3.b
+    paddw                m0, m15           ; 0.a 0.c
+    psubw               m13, m9, m2
+    psubw               m14, m10, m9
+    psubw               m15, m11, m10
+    REPX  {pmulhrsw  x, m3}, m13, m14, m15
+    paddw                m2, m13           ; 1.a 1.c
+    paddw                m9, m14           ; 2.a 2.c
+    paddw               m10, m15           ; 3.a 3.c
+    REPX  {pmulhrsw  x, m5}, m0, m1, m2, m8, m9, m10
+    vperm2i128          m13, m1, m1, 0x01  ; 2.b 0.b
+    vperm2i128          m14, m8, m8, 0x01  ; 3.b 1.b
+    packuswb             m0, m1
+    packuswb             m2, m8
+    packuswb             m9, m13
+    packuswb            m10, m14
+    mova       [dstq+dsq*0], m0
+    mova       [dstq+dsq*1], m2
+    mova       [dstq+dsq*2], m9
+    mova       [dstq+ds3q ], m10
+    lea                dstq, [dstq+dsq*4]
+    mova                 m0, m11
+    mova                 m1, m12
+    sub                  hd, 4
+    jg .hv_w24_loop
+    jz .hv_w24_bottom
+    RET
+.hv_w24_bottom:
+    movu                m11, [srcq+ss3q +8*0]
+    movu               xm12, [srcq+ssq*2+8*1]
+    vinserti128         m12, [srcq+ss3q +8*1], 1 ; the bottom row is doubled
+    jmp .hv_w24_loop_b
 
 cglobal emu_edge_8bpc, 10, 13, 1, bw, bh, iw, ih, x, y, dst, dstride, src, sstride, \
                              bottomext, rightext

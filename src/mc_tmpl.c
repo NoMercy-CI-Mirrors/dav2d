@@ -637,9 +637,12 @@ static void put_bilin_c(pixel *dst, ptrdiff_t dst_stride,
     dst_stride = PXSTRIDE(dst_stride);
     src_stride = PXSTRIDE(src_stride);
 
-    assert(!(w & (w - 1)) && w >= 2 && w <= 64);
     // h=24 can happen for refinemv slices of height 16 and 8 pixels padding
     assert((!(h & (h - 1)) && h >= 2 && h <= 64) || h == 24);
+    // calling mc[bilin] with w=24 directly isn't allowed, but this allows
+    // us to re-use put_bilin_c() internally when called from bilin_clamp_c()
+    // with width 24, same situation as h=24
+    assert((!(w & (w - 1)) && w >= 2 && w <= 64) || w == 24);
 
     if (mx) {
         if (my) {
@@ -1069,6 +1072,29 @@ static void warp_affine_8x8t_c(int16_t *tmp, const ptrdiff_t tmp_stride,
     }
 }
 
+static void put_bilin_clamp_c(pixel *const dst, const ptrdiff_t dst_stride,
+                              const pixel *src, const ptrdiff_t src_stride,
+                              const int w, const int h, const int mx, const int my
+                              HIGHBD_DECL_SUFFIX)
+{
+    pixel buf[(24 + 1) * (24 + 1)];
+    assert((w == 16 || w == 24) && (h == 16 || h == 24));
+
+    const ptrdiff_t tmp_stride = w + 1;
+    pixel *buf_ptr = &buf[tmp_stride];
+    for (int y = 1; y < h; y++) {
+        pixel_copy(&buf_ptr[1], src, w - 1);
+        buf_ptr[0] = src[0];
+        if (mx) buf_ptr[w] = src[w - 2];
+        buf_ptr += tmp_stride;
+        src += PXSTRIDE(src_stride);
+    }
+    pixel_copy(buf, &buf[tmp_stride], w + !!mx);
+    if (my) pixel_copy(buf_ptr, &buf_ptr[-tmp_stride], w + !!mx);
+    put_bilin_c(dst, dst_stride, buf, tmp_stride * sizeof(pixel),
+                w, h, mx << 1, my << 1 HIGHBD_TAIL_SUFFIX);
+}
+
 static void emu_edge_c(const intptr_t bw, const intptr_t bh,
                        const intptr_t iw, const intptr_t ih,
                        const intptr_t x, const intptr_t y,
@@ -1330,6 +1356,7 @@ COLD void bitfn(dav2d_mc_dsp_init)(Dav2dMCDSPContext *const c) {
     c->ext_warp4x4_scaled = ext_warp4x4_scaled_c;
     c->ext_warp4x4t_scaled = ext_warp4x4t_scaled_c;
     c->emu_edge = emu_edge_c;
+    c->put_bilin_clamp = put_bilin_clamp_c;
     c->morph    = morph_c;
     c->opfl_refine_mv = opfl_refine_mv_c;
     c->sad_refine_mv = sad_refine_mv_c;
