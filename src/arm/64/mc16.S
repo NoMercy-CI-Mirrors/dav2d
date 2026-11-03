@@ -3216,7 +3216,7 @@ endfunc
         str             d4,  [x6, x1]
 .endm
 
-.macro ext_warp4x4_v_16bpc_neon
+.macro ext_warp4x4_v_compute_16bpc_neon
         movrel          x7,  X(ext_warp_filter), -8
         sub             x8,  x2,  x3, lsl #1           // src - 2 * src_stride
         add             x9,  x2,  x3, lsl #1           // src + 2 * src_stride
@@ -3263,7 +3263,10 @@ endfunc
         smlal           v25.4s,  v7.4h,   v0.h[6]
         smlal           v26.4s,  v16.4h,  v0.h[6]
         smlal           v27.4s,  v17.4h,  v0.h[6]
+.endm
 
+.macro ext_warp4x4_v_16bpc_neon
+        ext_warp4x4_v_compute_16bpc_neon
         dup             v30.4h,  w6                    // bitdepth_max
         sqrshrun        v1.4h,   v24.4s,  #7
         sqrshrun        v2.4h,   v25.4s,  #7
@@ -3282,7 +3285,28 @@ endfunc
         str             d4,  [x6, x1]
 .endm
 
-.macro ext_warp4x4_hv_16bpc_neon hshift, vshift
+.macro ext_warp4x4t_v_16bpc_neon shift
+        ext_warp4x4_v_compute_16bpc_neon
+        movi            v30.4h,  #(PREP_BIAS >> 8), lsl #8 // 8192
+        rshrn           v1.4h,   v24.4s,  #\shift
+        rshrn           v2.4h,   v25.4s,  #\shift
+        rshrn           v3.4h,   v26.4s,  #\shift
+        rshrn           v4.4h,   v27.4s,  #\shift
+
+        lsl             x1,  x1,  #1
+        sub             v1.4h,   v1.4h,   v30.4h
+        sub             v2.4h,   v2.4h,   v30.4h
+        sub             v3.4h,   v3.4h,   v30.4h
+        sub             v4.4h,   v4.4h,   v30.4h
+
+        add             x6,  x0,  x1, lsl #1
+        str             d1,  [x0]
+        str             d2,  [x0, x1]
+        str             d3,  [x6]
+        str             d4,  [x6, x1]
+.endm
+
+.macro ext_warp4x4_hv_compute_16bpc_neon hshift
         movrel          x7,  X(ext_warp_filter), -8
 
         // Horizontal filter rows -2..+6. Outputs h0..h8 in v16..v24.
@@ -3427,12 +3451,15 @@ endfunc
         smlal           v3.4s,   v21.4h,  v1.h[5]
         smlal           v4.4s,   v22.4h,  v1.h[5]
         smlal           v5.4s,   v23.4h,  v1.h[5]
-        dup             v29.4h,  w6                    // bitdepth_max
         smlal           v2.4s,   v21.4h,  v1.h[6]
         smlal           v3.4s,   v22.4h,  v1.h[6]
         smlal           v4.4s,   v23.4h,  v1.h[6]
         smlal           v5.4s,   v24.4h,  v1.h[6]
+.endm
 
+.macro ext_warp4x4_hv_16bpc_neon hshift, vshift
+        ext_warp4x4_hv_compute_16bpc_neon \hshift
+        dup             v29.4h,  w6                    // bitdepth_max
         sqrshrun        v2.4h,   v2.4s,   #\vshift
         sqrshrun        v3.4h,   v3.4s,   #\vshift
         sqrshrun        v4.4h,   v4.4s,   #\vshift
@@ -3441,6 +3468,26 @@ endfunc
         umin            v3.4h,   v3.4h,   v29.4h
         umin            v4.4h,   v4.4h,   v29.4h
         umin            v5.4h,   v5.4h,   v29.4h
+
+        add             x6,  x0,  x1, lsl #1
+        str             d2,  [x0]
+        str             d3,  [x0, x1]
+        str             d4,  [x6]
+        str             d5,  [x6, x1]
+.endm
+
+.macro ext_warp4x4t_hv_16bpc_neon hshift, vshift
+        ext_warp4x4_hv_compute_16bpc_neon \hshift
+        movi            v29.4h,  #(PREP_BIAS >> 8), lsl #8 // 8192
+        rshrn           v2.4h,   v2.4s,   #\vshift
+        rshrn           v3.4h,   v3.4s,   #\vshift
+        rshrn           v4.4h,   v4.4s,   #\vshift
+        rshrn           v5.4h,   v5.4s,   #\vshift
+        lsl             x1,  x1,  #1
+        sub             v2.4h,   v2.4h,   v29.4h
+        sub             v3.4h,   v3.4h,   v29.4h
+        sub             v4.4h,   v4.4h,   v29.4h
+        sub             v5.4h,   v5.4h,   v29.4h
 
         add             x6,  x0,  x1, lsl #1
         str             d2,  [x0]
@@ -3491,6 +3538,150 @@ L(ext_warp4x4_copy):
         ldr             d19, [x4, x3]
         str             d18, [x5]
         str             d19, [x5, x1]
+        ret
+endfunc
+
+.macro ext_warp4x4t_h_16bpc_neon shift
+        movrel          x7,  X(ext_warp_filter), -8
+        add             x6,  x2,  x3
+        ldr             d0,  [x7, w4, uxtw #3]         // fh = dav2d_ext_warp_filter[mx - 1]
+        add             x7,  x2,  x3, lsl #1
+        add             x8,  x6,  x3, lsl #1
+
+        ldur            q1,  [x2, #-4]                 // row 0, src[-2..5]
+        ldur            q2,  [x6, #-4]                 // row 1, src[-2..5]
+        sxtl            v0.8h,   v0.8b
+        lsl             x1,  x1,  #1
+        ldur            q3,  [x7, #-4]                 // row 2, src[-2..5]
+        ldur            q4,  [x8, #-4]                 // row 3, src[-2..5]
+
+        smull           v25.4s,  v1.4h,   v0.h[1]
+        smull           v26.4s,  v2.4h,   v0.h[1]
+        ldur            q5,  [x2, #-2]                 // row 0, src[-1..6]
+        ldur            q6,  [x6, #-2]                 // row 1, src[-1..6]
+        smull           v27.4s,  v3.4h,   v0.h[1]
+        smull           v28.4s,  v4.4h,   v0.h[1]
+        ldur            q7,  [x7, #-2]                 // row 2, src[-1..6]
+        ldur            q16, [x8, #-2]                 // row 3, src[-1..6]
+
+        smlal2          v25.4s,  v1.8h,   v0.h[5]
+        smlal2          v26.4s,  v2.8h,   v0.h[5]
+        ldr             d17, [x2]                      // row 0, src[0..3]
+        ldr             d18, [x6]                      // row 1, src[0..3]
+        smlal2          v27.4s,  v3.8h,   v0.h[5]
+        smlal2          v28.4s,  v4.8h,   v0.h[5]
+        ldr             d19, [x7]                      // row 2, src[0..3]
+        ldr             d20, [x8]                      // row 3, src[0..3]
+
+        smlal           v25.4s,  v5.4h,   v0.h[2]
+        smlal           v26.4s,  v6.4h,   v0.h[2]
+        ldur            d21, [x2, #2]                  // row 0, src[1..4]
+        ldur            d22, [x6, #2]                  // row 1, src[1..4]
+        smlal           v27.4s,  v7.4h,   v0.h[2]
+        smlal           v28.4s,  v16.4h,  v0.h[2]
+        ldur            d23, [x7, #2]                  // row 2, src[1..4]
+        ldur            d24, [x8, #2]                  // row 3, src[1..4]
+
+        smlal2          v25.4s,  v5.8h,   v0.h[6]
+        smlal2          v26.4s,  v6.8h,   v0.h[6]
+        smlal2          v27.4s,  v7.8h,   v0.h[6]
+        smlal2          v28.4s,  v16.8h,  v0.h[6]
+
+        smlal           v25.4s,  v17.4h,  v0.h[3]
+        smlal           v26.4s,  v18.4h,  v0.h[3]
+        smlal           v27.4s,  v19.4h,  v0.h[3]
+        smlal           v28.4s,  v20.4h,  v0.h[3]
+
+        smlal           v25.4s,  v21.4h,  v0.h[4]
+        smlal           v26.4s,  v22.4h,  v0.h[4]
+        smlal           v27.4s,  v23.4h,  v0.h[4]
+        smlal           v28.4s,  v24.4h,  v0.h[4]
+
+        movi            v30.4h, #(PREP_BIAS >> 8), lsl #8 // 8192
+        rshrn           v1.4h,   v25.4s,  #\shift
+        rshrn           v2.4h,   v26.4s,  #\shift
+        rshrn           v3.4h,   v27.4s,  #\shift
+        rshrn           v4.4h,   v28.4s,  #\shift
+
+        sub             v1.4h,   v1.4h,   v30.4h
+        sub             v2.4h,   v2.4h,   v30.4h
+        sub             v3.4h,   v3.4h,   v30.4h
+        sub             v4.4h,   v4.4h,   v30.4h
+
+        add             x6,  x0,  x1, lsl #1
+        str             d1,  [x0]                      // tmp[0 * tmp_stride]
+        str             d2,  [x0, x1]                  // tmp[1 * tmp_stride]
+        str             d3,  [x6]                      // tmp[2 * tmp_stride]
+        str             d4,  [x6, x1]                  // tmp[3 * tmp_stride]
+.endm
+
+// void ext_warp4x4t_16bpc_neon(int16_t *tmp, ptrdiff_t tmp_stride,
+//                              const pixel *src, ptrdiff_t src_stride,
+//                              int mx, int my, int bitdepth_max)
+function ext_warp4x4t_16bpc_neon, export=1
+        cbz             w4,  L(ext_warp4x4t_v)
+        cbz             w5,  L(ext_warp4x4t_h)
+
+        // mx != 0 && my != 0
+        // bitdepth_max is 1023 for 10-bit and 4095 for 12-bit; test bit 10.
+        tbz             w6,  #10, L(ext_warp4x4t_hv_10bpc)
+
+        ext_warp4x4t_hv_16bpc_neon 5, 7
+        ret
+
+L(ext_warp4x4t_hv_10bpc):
+        ext_warp4x4t_hv_16bpc_neon 3, 7
+        ret
+
+L(ext_warp4x4t_h):
+        // mx != 0 && my == 0
+        tbz             w6,  #10, L(ext_warp4x4t_h_10bpc)
+
+        ext_warp4x4t_h_16bpc_neon 5
+        ret
+
+L(ext_warp4x4t_h_10bpc):
+        ext_warp4x4t_h_16bpc_neon 3
+        ret
+
+L(ext_warp4x4t_v):
+        cbz             w5,  L(ext_warp4x4t_copy)
+
+        // mx == 0 && my != 0
+        tbz             w6,  #10, L(ext_warp4x4t_v_10bpc)
+
+        ext_warp4x4t_v_16bpc_neon 5
+        ret
+
+L(ext_warp4x4t_v_10bpc):
+        ext_warp4x4t_v_16bpc_neon 3
+        ret
+
+L(ext_warp4x4t_copy):
+        // mx == 0 && my == 0
+        clz             w7,  w6
+        lsl             x1,  x1,  #1
+        ldr             d16, [x2]                      // src[0 * src_stride]
+        add             x4,  x2,  x3, lsl #1
+        ldr             d17, [x2, x3]                  // src[1 * src_stride]
+        add             x5,  x0,  x1, lsl #1
+        ldr             d18, [x4]                      // src[2 * src_stride]
+        ldr             d19, [x4, x3]                  // src[3 * src_stride]
+        sub             w7,  w7,  #18                  // intermediate_bits
+        dup             v20.4h,  w7
+        movi            v21.4h, #(PREP_BIAS >> 8), lsl #8 // 8192
+        ushl            v16.4h,  v16.4h,  v20.4h
+        ushl            v17.4h,  v17.4h,  v20.4h
+        ushl            v18.4h,  v18.4h,  v20.4h
+        ushl            v19.4h,  v19.4h,  v20.4h
+        sub             v16.4h,  v16.4h,  v21.4h
+        sub             v17.4h,  v17.4h,  v21.4h
+        sub             v18.4h,  v18.4h,  v21.4h
+        sub             v19.4h,  v19.4h,  v21.4h
+        str             d16, [x0]                      // tmp[0 * tmp_stride]
+        str             d17, [x0, x1]                  // tmp[1 * tmp_stride]
+        str             d18, [x5]                      // tmp[2 * tmp_stride]
+        str             d19, [x5, x1]                  // tmp[3 * tmp_stride]
         ret
 endfunc
 
