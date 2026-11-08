@@ -61,6 +61,8 @@ static int generate_coefs(coef *coeff, const enum RectTxfmSize tx,
      * test */
 
     const enum TxClass tx_class = (txtp >> 3) & 3;
+    const int id_first = (txtp & 7) == IDENTITY;
+    const int lsw = ulog2(sw), lsh = ulog2(sh);
     const uint16_t *const scan = dav2d_scans[tx];
     const int sub_high = subsh > 0 ? subsh * 8 - 1 : 0;
     const int sub_low  = subsh > 1 ? sub_high - 8 : 0;
@@ -70,11 +72,14 @@ static int generate_coefs(coef *coeff, const enum RectTxfmSize tx,
     for (n = 0, eob = 0; n < sw * sh; n++) {
         int rc, rcx, rcy;
         if (tx_class == TX_CLASS_H)
-            rcx = n % sh, rcy = n / sh, rc = n;
+            rcx = n & (sh - 1), rcy = n >> lsh, rc = n;
         else if (tx_class == TX_CLASS_V)
-            rcx = n / sw, rcy = n % sw, rc = rcy * sh + rcx;
-        else
-            rc = scan[n], rcx = rc % sh, rcy = rc / sh;
+            rcx = n >> lsw, rcy = n & (sw - 1), rc = n;
+        else {
+            rc = scan[n], rcx = rc & (sh - 1), rcy = rc >> lsh;
+            if (id_first)
+                rc = (rcx << lsw) | rcy;
+        }
 
         /* Pick a random eob within this sub-itx */
         if (rcx > sub_high || rcy > sub_high)
@@ -88,17 +93,14 @@ static int generate_coefs(coef *coeff, const enum RectTxfmSize tx,
 
     if (eob)
         eob += rnd() % (n - eob - 1);
-    if (tx_class == TX_CLASS_H)
+    if (tx_class == TX_CLASS_H || tx_class == TX_CLASS_V) {
         for (n = eob + 1; n < sw * sh; n++)
             coeff[n] = 0;
-    else if (tx_class == TX_CLASS_V) {
-        for (int rcx = eob / sw, rcy = eob % sw; rcx < sh; rcx++, rcy = -1)
-            while (++rcy < sw)
-                coeff[rcy * sh + rcx] = 0;
-        n = sw * sh;
     } else {
-        for (n = eob + 1; n < sw * sh; n++)
-            coeff[scan[n]] = 0;
+        for (n = eob + 1; n < sw * sh; n++) {
+            const int rc = scan[n];
+            coeff[id_first ? ((rc & (sh - 1)) << lsw) | (rc >> lsh) : rc] = 0;
+        }
         if (tx_class == TX_CLASS_2D_INV) {
             /* Reverse the coefficient array */
             for (int i = 0, j = n - 1; i < j; i++, j--) {

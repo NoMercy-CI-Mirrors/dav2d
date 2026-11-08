@@ -39,7 +39,7 @@ void (name)(coef *u, coef *v, const int16_t angle[3], \
             size_t sz HIGHBD_DECL_SUFFIX)
 typedef decl_cctx_fn(*cctx_fn);
 
-// coefficients are stored transposed
+// coefficients are stored transposed, unless the first 1d transform is identity
 #define decl_itxfm_fn(name) \
 void (name)(pixel *dst, ptrdiff_t dst_stride, coef *coeff, \
             enum TxfmType txtp, int eob HIGHBD_DECL_SUFFIX)

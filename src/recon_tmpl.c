@@ -821,9 +821,6 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
         // FSC blocks are encoded as IDTX, so dequant unconditionally never uses QMs
         const unsigned dq = dq_tbl[1];
         dq_shift -= tcq_enabled;
-        // lossless coefficients are stored untransposed
-        const unsigned cf_shx = lossless ? 0 : shift;
-        const unsigned cf_shy = lossless ? slw + 2 : 0;
         for (int i = bob; i <= sz; i++) {
             rc = scan[i];
             x = rc >> shift;
@@ -856,7 +853,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                 val = (tok * dq + 4) >> dq_shift;
             }
             cul_level += tok;
-            cf[(x << cf_shx) | (y << cf_shy)] = apply_sign_bool(val, sign);
+            cf[(y << (slw + 2)) | x] = apply_sign_bool(val, sign);
         }
 
         goto end;
@@ -909,7 +906,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
             /* Transposing reduces the stride and padding requirements */ \
             x = eob & mask, y = eob >> shift, rc = eob; \
         else /* tx_class == TX_CLASS_V */ \
-            x = eob & mask, y = eob >> shift, rc = (x << shift2) | y; \
+            x = eob & mask, y = eob >> shift, rc = eob; \
         if (tok == lim && hi_cdf) { \
             tok += dav2d_msac_decode_symbol_adapt4(&ts->msac, \
                        hi_cdf[lim == 5 ? 7 : 0], 3); \
@@ -946,7 +943,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
             else if (tx_class == TX_CLASS_H) \
                 x = i & mask, y = i >> shift, rc = i; \
             else /* tx_class == TX_CLASS_V */ \
-                x = i & mask, y = i >> shift, rc = (x << shift2) | y; \
+                x = i & mask, y = i >> shift, rc = i; \
             assert(x < 32 && y < 32); \
             if (tx_class == TX_CLASS_2D) \
                 level = levels + rc; \
@@ -1007,7 +1004,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
             else if (tx_class == TX_CLASS_H) \
                 y = i >> shift, rc = i; \
             else /* tx_class == TX_CLASS_V */ \
-                x = i & mask, y = i >> shift, rc = (x << shift2) | y; \
+                y = i >> shift, rc = i; \
             const unsigned cfi = CF_IDX(tr, rc); \
             int tok = cf[cfi]; \
             if (!tok) { \
@@ -1059,16 +1056,13 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
         case TX_CLASS_2D: {
             scan = dav2d_scans[tx];
             const ptrdiff_t stride = 4 << slh;
-            const unsigned shift = slh + 2, shift2 = 0;
+            const unsigned shift = slh + 2;
             const unsigned mask = (4 << slh) - 1;
             memset(levels, 0, stride * ((4 << slw) + 2));
             const int hi_to_low_tx = chroma ? 1 : 10;
             if (stx_type) {
                 DECODE_COEFS_CLASS(TX_CLASS_2D, x + y, 1, 0);
-            } else if (lossless && txtp == IDTX) {
-                // allows the compiler to remove tcq and parity hiding code
-                assert(!ph_state && !tcq_state);
-                ph_state = tcq_state = 0;
+            } else if ((txtp & 7) == IDENTITY) {
                 DECODE_COEFS_CLASS(TX_CLASS_2D, x + y, 0, 1);
             } else {
                 DECODE_COEFS_CLASS(TX_CLASS_2D, x + y, 0, 0);
@@ -1076,7 +1070,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
         }
         case TX_CLASS_H: {
             const ptrdiff_t stride = 32;
-            const unsigned shift = slh + 2, shift2 = 0;
+            const unsigned shift = slh + 2;
             const unsigned mask = (4 << slh) - 1;
             memset(levels, 0, stride * ((4 << slh) + 2));
             const int hi_to_low_tx = (8 << slh) >> chroma;
@@ -1084,7 +1078,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
         }
         case TX_CLASS_V: {
             const ptrdiff_t stride = 32;
-            const unsigned shift = slw + 2, shift2 = slh + 2;
+            const unsigned shift = slw + 2;
             const unsigned mask = (4 << slw) - 1;
             memset(levels, 0, stride * ((4 << slw) + 2));
             const int hi_to_low_tx = (8 << slw) >> chroma;
@@ -2963,8 +2957,9 @@ static int recon_b_luma_tx(Dav2dTaskContext *const t, DB_ONLY(const int depth)
             }
         } else {
             if (BLOCK_TO_DEBUG && DEBUG_B_PIXELS) {
-                if (lossless && (txtp & 0xe7) == IDTX)
-                    coef_dump(cf, t_dim->w * 4, t_dim->h * 4, 3, "dq");
+                if ((txtp & 7) == IDENTITY)
+                    coef_dump(cf, imin(t_dim->w, 8) * 4,
+                              imin(t_dim->h, 8) * 4, 3, "dq");
                 else
                     coef_dump(cf, imin(t_dim->h, 8) * 4,
                               imin(t_dim->w, 8) * 4, 3, "dq");

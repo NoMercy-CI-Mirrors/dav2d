@@ -1849,26 +1849,8 @@ L(dct32_col_s16_loop):
         ret
 endfunc
 
-// The identity row/col families only differ in block size and the
-// widen/multiply step, so generate them from common macros to keep the scale
-// and noscale paths in sync.
-.macro identity_row_block_s16 do_scale, src, src_stride, dst, dst_stride, src_inc=0, dst_inc=0
-        load_4_strided  d4,  d5,  d6,  d7,  \src, \src, \src_stride, \src_inc
-        cbz             \do_scale, 1f
-        sqrdmulh        v4.4h,   v4.4h,   v30.4h
-        sqrdmulh        v5.4h,   v5.4h,   v30.4h
-        sqrdmulh        v6.4h,   v6.4h,   v30.4h
-        sqrdmulh        v7.4h,   v7.4h,   v30.4h
-1:
-        smull           v16.4s,  v4.4h,   v0.4h
-        smull           v17.4s,  v5.4h,   v0.4h
-        smull           v18.4s,  v6.4h,   v0.4h
-        smull           v19.4s,  v7.4h,   v0.4h
-        shift_and_narrow_4x4s v16, v17, v18, v19, v16, v17, v18, v19, v31
-        transpose_4x4h  v16, v17, v18, v19, v16, v17, v18, v19, v20, v21, v22, v23
-        store_4_strided d16, d17, d18, d19, \dst, \dst, \dst_stride, \dst_inc
-.endm
-
+// The identity col family only differs in block size and amount, so generate
+// it from a common macro.
 .macro identity_col_block_s16_x4 src0, src1, src2, src3, dst0, dst1, dst2, dst3
         smull           \dst0\().4s,  \src0\().4h,  v29.4h
         smull           \dst1\().4s,  \src1\().4h,  v29.4h
@@ -1877,56 +1859,83 @@ endfunc
         shift_and_narrow_4x4s \dst0, \dst1, \dst2, \dst3, \dst0, \dst1, \dst2, \dst3, v31
 .endm
 
-function inv_identity4_1d_row_8bpc_neon, export=1
-        lsl             x8,  x3,  #1
-        neg             w10, w4
-        lsl             x9,  x1,  #1
-        dup             v31.4s,  w10  // -shift
-        movi            v0.4h,   #128  // amount
+// x0: dst, x1: dst_stride, x2: c, x3: stride, x4: shift, x5: do_scale,
+// x6: howmany
+// identity4/16: c << (w10 - shift)
+function inv_identity_pow2_1d_row_8bpc_neon
+        sub             w10, w10, w4
         mov             w11, #RECT2_SCALE
-        mov             x16, x0
-        dup             v30.4h,  w11
-        mov             x12, #0
-L(id4_row_s16_loop):
-        add             x14, x2,  x12, lsl #1
-        identity_row_block_s16 w5,  x14, x8,  x16, x9,  0, 1
-        add             x12, x12, #4
-        cmp             w12, w6
-        b.lt            L(id4_row_s16_loop)
-        itx_row_zero_tail_s16 x16, x2,  w3,  w1,  w6
+        movi            v27.16b, #0
+        dup             v31.8h,   w10
+        dup             v30.8h,   w11
+        sub             w3,  w3,  w6
+        mul             w6,  w6,  w1
+1:
+        ld1             {v4.8h, v5.8h}, [x2]
+        stp             q27, q27, [x2], #32
+        cbz             w5,  2f
+        sqrdmulh        v4.8h,   v4.8h,   v30.8h
+        sqrdmulh        v5.8h,   v5.8h,   v30.8h
+2:
+        sqshl           v4.8h,   v4.8h,   v31.8h
+        sqshl           v5.8h,   v5.8h,   v31.8h
+        st1             {v4.8h, v5.8h}, [x0], #32
+        subs            w6,  w6,  #16
+        b.gt            1b
+        b               inv_identity_row_end_8bpc_neon
+endfunc
+
+// identity8/32: (t << w10) + (t * w11 >> 15), t = c << (7 - shift)
+function inv_identity_frac_1d_row_8bpc_neon
+        mov             w9,  #7
+        dup             v28.8h,   w10
+        sub             w9,  w9,  w4
+        dup             v29.8h,   w11
+        mov             w11, #RECT2_SCALE
+        movi            v27.16b, #0
+        dup             v31.8h,   w9
+        dup             v30.8h,   w11
+        sub             w3,  w3,  w6
+        mul             w6,  w6,  w1
+1:
+        ld1             {v4.8h, v5.8h}, [x2]
+        stp             q27, q27, [x2], #32
+        cbz             w5,  2f
+        sqrdmulh        v4.8h,   v4.8h,   v30.8h
+        sqrdmulh        v5.8h,   v5.8h,   v30.8h
+2:
+        sqshl           v4.8h,   v4.8h,   v31.8h
+        sqshl           v5.8h,   v5.8h,   v31.8h
+        sqrdmulh        v6.8h,   v4.8h,   v29.8h
+        sqrdmulh        v7.8h,   v5.8h,   v29.8h
+        sqshl           v4.8h,   v4.8h,   v28.8h
+        sqshl           v5.8h,   v5.8h,   v28.8h
+        sqadd           v4.8h,   v4.8h,   v6.8h
+        sqadd           v5.8h,   v5.8h,   v7.8h
+        st1             {v4.8h, v5.8h}, [x0], #32
+        subs            w6,  w6,  #16
+        b.gt            1b
+        b               inv_identity_row_end_8bpc_neon
+endfunc
+
+function inv_identity_row_end_8bpc_neon
+        cbz             w3,  2f
+        mul             w3,  w3,  w1
+1:
+        stp             q27, q27, [x0], #32
+        subs            w3,  w3,  #16
+        b.gt            1b
+2:
         ret
 endfunc
 
-// x0: dst, x1: dst_stride, x2: c, x3: stride, x4: shift, x5: do_scale,
-// x6: howmany
-.macro inv_identity_row_s16 name, size, amount
-function \name, export=1
-        lsl             x8,  x3,  #1
-        neg             w10, w4
-        lsl             x9,  x1,  #1
-        dup             v31.4s,  w10  // -shift
-        mov             w11, #\amount
-        dup             v0.4h,   w11  // amount
-        mov             w11, #RECT2_SCALE
-        mov             x12, #0
-        dup             v30.4h,  w11
-        mov             x16, x0
-2:
-        add             x14, x2,  x12, lsl #1
-        mov             x17, #0
-        mov             x10, x14
-3:
-        add             x11, x16, x17, lsl #1
-        identity_row_block_s16 w5,  x10, x8,  x11, x9,  1, 0
-        add             x17, x17, #4
-        cmp             x17, #\size
-        b.lt            3b
-        add             x16, x16, x9,  lsl #2
-        add             x12, x12, #4
-        cmp             w12, w6
-        b.lt            2b
-        itx_row_zero_tail_s16 x16, x2,  w3,  w1,  w6
-        ret
+.macro inv_identity_row_s16 size, type, arg0, arg1
+function inv_identity\size\()_1d_row_8bpc_neon, export=1
+        mov             w10, #\arg0
+  .ifc \type, frac
+        mov             w11, #\arg1
+  .endif
+        b               inv_identity_\type\()_1d_row_8bpc_neon
 endfunc
 .endm
 
@@ -1964,12 +1973,10 @@ function \name, export=1
 endfunc
 .endm
 
-// x0: dst, x1: dst_stride, x2: c, x3: stride, x4: shift, x5: do_scale,
-// x6: howmany
-// 4-wide is specialized to avoid the inner loop.
-inv_identity_row_s16 inv_identity8_1d_row_8bpc_neon, 8, 181
-inv_identity_row_s16 inv_identity16_1d_row_8bpc_neon, 16, 256
-inv_identity_row_s16 inv_identity32_1d_row_8bpc_neon, 32, 362
+inv_identity_row_s16 4,  pow2, 7
+inv_identity_row_s16 8,  frac, 0, (181-128)<<8
+inv_identity_row_s16 16, pow2, 8
+inv_identity_row_s16 32, frac, 1, (362-256)<<8
 
 // x0: dst, x1: dst_stride, x2: c, x3: stride, x4: w, x5: h, x6: shift,
 // x7: howmany
@@ -2159,24 +2166,25 @@ residual_add_idtx_s16 residual_add_idtx32_8bpc_neon, 362
         txfm4_dst_s16   flipadst4_coeffs_s16, \shift
 .endm
 
-.macro txfm4_identity_s16 shift
-        sshll           v16.4s,  v0.4h,   #7
-        sshll           v17.4s,  v1.4h,   #7
-        sshll           v18.4s,  v2.4h,   #7
-        sshll           v19.4s,  v3.4h,   #7
-        shift_and_narrow_4x4s_imm v16, v17, v18, v19, v16, v17, v18, v19, \shift
-.endm
-
 .macro inv_txfm_add_4x4_body first, second
         ldp             d0,  d1,  [x2]
         ldp             d2,  d3,  [x2,  #16]
         stp             xzr, xzr, [x2]
         stp             xzr, xzr, [x2,  #16]
 
+  .ifnc \first, identity
         txfm4_\first\()_s16 7
         transpose_4x4h  v0,  v1,  v2,  v3,  v16, v17, v18, v19, v20, v21, v22, v23
+  .endif
 
+  .ifc \second, identity
+        srshr           v16.4h,  v0.4h,   #3
+        srshr           v17.4h,  v1.4h,   #3
+        srshr           v18.4h,  v2.4h,   #3
+        srshr           v19.4h,  v3.4h,   #3
+  .else
         txfm4_\second\()_s16 10
+  .endif
 .endm
 
 // x0: dst, x1: dst_stride, x2: coeff, x3: txtp

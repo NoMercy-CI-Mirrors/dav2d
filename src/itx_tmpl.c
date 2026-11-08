@@ -184,6 +184,8 @@ inv_txfm_add_c(pixel *dst, const ptrdiff_t stride, coef *const coeff,
 
     int32_t tmp[32 * 32], *c = tmp;
     int col = 0;
+    const int id_first = (txtp & 7) == IDENTITY;
+    const ptrdiff_t col_stride = id_first ? sw : 1, x_stride = id_first ? 1 : sh;
     const enum TxClass tx_class = (txtp >> 3) & 0x3;
     if (tx_class == TX_CLASS_2D) {
         const uint16_t *last_eob = dav2d_last_eob_per_col.table +
@@ -191,10 +193,10 @@ inv_txfm_add_c(pixel *dst, const ptrdiff_t stride, coef *const coeff,
         do {
             if (is_rect2)
                 for (int x = 0; x < sw; x++)
-                    c[x] = (coeff[col + x * sh] * 181 + 128) >> 8;
+                    c[x] = (coeff[col * col_stride + x * x_stride] * 181 + 128) >> 8;
             else
                 for (int x = 0; x < sw; x++)
-                    c[x] = coeff[col + x * sh];
+                    c[x] = coeff[col * col_stride + x * x_stride];
             first_1d_fn(c, 1);
             c += sw;
         } while ((++col & 3) || eob > *last_eob++);
@@ -210,10 +212,10 @@ inv_txfm_add_c(pixel *dst, const ptrdiff_t stride, coef *const coeff,
         do {
             if (is_rect2)
                 for (int x = 0; x < sw; x++)
-                    c[x] = (coeff[col + x * sh] * 181 + 128) >> 8;
+                    c[x] = (coeff[col * col_stride + x * x_stride] * 181 + 128) >> 8;
             else
                 for (int x = 0; x < sw; x++)
-                    c[x] = coeff[col + x * sh];
+                    c[x] = coeff[col * col_stride + x * x_stride];
             first_1d_fn(c, 1);
             c += sw;
         } while (++col <= last_nz_col);
