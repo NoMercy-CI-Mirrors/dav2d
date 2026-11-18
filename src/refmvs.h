@@ -40,6 +40,7 @@
 #include "src/tables.h"
 
 #define INVALID_REF2CUR (-32)
+#define INVALID_REF2REF INT8_MIN
 #define INVALID_TRAJ 0x8080
 
 PACKED(typedef union refmvs_traj_map {

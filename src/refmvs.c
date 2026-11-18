@@ -43,8 +43,6 @@
 
 #define DEBUG_REFMV 0
 
-#define INVALID_REF2REF INT8_MIN
-
 #if DEBUG_BLOCK_INFO && DEBUG_REFMV
 #define RDB_ONLY(...) __VA_ARGS__
 #define DB_ARGS(...) __VA_ARGS__,

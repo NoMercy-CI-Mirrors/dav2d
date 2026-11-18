@@ -744,6 +744,138 @@ static const uint16_t div_mult[32] = {
      682,   655,  630,  606,  585,  564,  546,  528
 };
 
+// Generate the POCs of the current frame, its references and their references
+// like in a hierarchical random access GOP of 16 frames. After decoding each
+// frame, it replaces the frame in the 7 reference slots that is furthest away
+// from the next frame to be decoded (unless it is itself furthest away).
+static void gen_gop_pocs(int *const cur_poc, int ref_poc[7],
+                         int ref_ref_poc[7][7], const unsigned mask)
+{
+    static const uint8_t gop_order[16] = {
+        16, 8, 4, 2, 1, 3, 6, 5, 7, 12, 10, 9, 11, 14, 13, 15
+    };
+    int dpb_poc[7], dpb_refs[7][7], n_dpb = 1;
+    const int base = rnd() & mask;
+    const int cur = 16 + rnd() % 32; // decoding order index
+    dpb_poc[0] = 0; // key frame
+    for (int n = 0; n < 7; n++)
+        dpb_refs[0][n] = 0;
+    for (int i = 0;; i++) {
+        const int poc = 16 * (i >> 4) + gop_order[i & 15];
+        int refs[7];
+        for (int n = 0; n < 7; n++)
+            refs[n] = dpb_poc[n % n_dpb];
+        if (i == cur) {
+            *cur_poc = (base + poc) & mask;
+            for (int n = 0; n < 7; n++) {
+                ref_poc[n] = (base + refs[n]) & mask;
+                const int slot = n % n_dpb;
+                for (int m = 0; m < 7; m++)
+                    ref_ref_poc[n][m] = (base + dpb_refs[slot][m]) & mask;
+            }
+            return;
+        }
+        int slot = n_dpb;
+        if (n_dpb == 7) {
+            const int next = 16 * ((i + 1) >> 4) + gop_order[(i + 1) & 15];
+            slot = 0;
+            for (int n = 1; n < 7; n++)
+                if (abs(dpb_poc[n] - next) > abs(dpb_poc[slot] - next))
+                    slot = n;
+            if (abs(poc - next) > abs(dpb_poc[slot] - next))
+                continue;
+        } else {
+            n_dpb++;
+        }
+        dpb_poc[slot] = poc;
+        memcpy(dpb_refs[slot], refs, sizeof(refs));
+    }
+}
+
+// Fill 32 rows of a reference frame's temporal mvs with a motion field that
+// resembles a real one: a global motion with a few differently moving regions,
+// coding blocks of up to 8x4 8px blocks with identical mvs/refs, mvs that
+// scale with the POC distance to the referenced frame (diff2), mostly using
+// the nearest reference in each direction (and sometimes one from the other
+// direction), and some (or sometimes many) intra and single-reference blocks.
+static void gen_tmv_field(refmvs_temporal_block *const r, const ptrdiff_t stride,
+                          const int y_start, const int *const diff2)
+{
+    int reg[4][4], vel[4][2]; // x0, x1, y0, y1; y, x (1/8 pel per POC unit)
+    const int n_reg = 1 + rnd() % 4;
+    vel[0][0] = gen_mv(4, 3);
+    vel[0][1] = gen_mv(5, 3);
+    for (int i = 1; i < n_reg; i++) {
+        reg[i][0] = rnd() % stride;
+        reg[i][1] = reg[i][0] + 1 + rnd() % (stride - reg[i][0]);
+        reg[i][2] = rnd() % 32;
+        reg[i][3] = reg[i][2] + 1 + rnd() % (32 - reg[i][2]);
+        vel[i][0] = vel[0][0] + gen_mv(3, 2);
+        vel[i][1] = vel[0][1] + gen_mv(3, 2);
+    }
+    const int p_intra = rnd() & 3 ? rnd() % 6 : 20 + rnd() % 41;
+    const int p_single = rnd() % 21, p_other_dir = rnd() % 21;
+
+    // references per direction (0: past, 1: future), nearest first
+    int cand[2][7], n_cand[2] = { 0, 0 };
+    for (int m = 0; m < 7; m++) {
+        const int d = diff2[m];
+        if (!d || abs(d) > 31) continue;
+        const int dir = d < 0;
+        int i = n_cand[dir]++;
+        for (; i > 0 && abs(diff2[cand[dir][i - 1]]) > abs(d); i--)
+            cand[dir][i] = cand[dir][i - 1];
+        cand[dir][i] = m;
+    }
+
+    for (int by = 0; by < 32;) {
+        const int bh = imin(1 + rnd() % 4, 32 - by);
+        for (int bx = 0; bx < stride;) {
+            const int bw = imin(1 + rnd() % 8, (int) stride - bx);
+            int vy = vel[0][0], vx = vel[0][1];
+            for (int i = n_reg - 1; i > 0; i--)
+                if (bx >= reg[i][0] && bx < reg[i][1] &&
+                    by >= reg[i][2] && by < reg[i][3])
+                {
+                    vy = vel[i][0];
+                    vx = vel[i][1];
+                    break;
+                }
+            const int type = rnd() % 100;
+            const int skip = type < p_intra ? 2 :
+                             type < p_intra + p_single ? rnd() & 1 : -1;
+            union qmv qmv[2];
+            int8_t ref[2];
+            for (int dir = 0; dir < 2; dir++) {
+                qmv[dir].n = INVALID_TRAJ;
+                ref[dir] = -1;
+                const int cd = rnd() % 100 < p_other_dir ? !dir : dir;
+                if (skip == 2 || skip == dir || !n_cand[cd]) continue;
+                const int sel = rnd() % 100;
+                const int c = sel < 60 || n_cand[cd] == 1 ? 0 :
+                              sel < 85 || n_cand[cd] == 2 ? 1 :
+                              rnd() % n_cand[cd];
+                const int m = cand[cd][c];
+                union mv mv;
+                mv.y = -vy * diff2[m] + (rnd() & 1 ? 0 : (rnd() % 7) - 3);
+                mv.x = -vx * diff2[m] + (rnd() & 1 ? 0 : (rnd() % 7) - 3);
+                qmv[dir] = quantize_mv(mv);
+                if (qmv[dir].n != INVALID_TRAJ) ref[dir] = m;
+            }
+            for (int y = y_start + by; y < y_start + by + bh; y++)
+                for (int x = bx; x < bx + bw; x++) {
+                    const ptrdiff_t pos = y * stride + x;
+                    for (int dir = 0; dir < 2; dir++) {
+                        r[pos >> 5].mv[pos & 31].mv[dir] = qmv[dir];
+                        r[pos >> 5].ref[pos & 31].ref[dir] = ref[dir];
+                    }
+                }
+            bx += bw;
+        }
+        by += bh;
+    }
+}
+
 static void check_load_tmvs_refs_fn(const Dav2dRefmvsDSPContext *const c) {
     ALIGN_STK_64(union tmv, c_dst_traj_mem, 7, [32 * 256]);
     ALIGN_STK_64(union tmv, a_dst_traj_mem, 7, [32 * 256]);
@@ -794,74 +926,6 @@ static void check_load_tmvs_refs_fn(const Dav2dRefmvsDSPContext *const c) {
                     rf.iw8 = 1 + (rnd() & 0xff);
                     rf.ih8 = 1 + (rnd() & 0xff);
 
-                    rf.n_mfmvs = mfmv;
-                    const int order_hint_n_bits = 1 + (rnd() & 15);
-                    const unsigned mask = (1 << order_hint_n_bits) - 1;
-                    int ref_poc[7], ref_ref_poc[7][7];
-                    const int poc = rnd() & mask; // current frame
-                    for (int n = 0; n < 7; n++) {
-                        const int rpoc = (poc - 32 + (rnd() % 65)) & mask;
-                        ref_poc[n] = rpoc;
-                    }
-                    for (int n = 0; n < 7; n++) {
-                        memcpy(ref_ref_poc[n], ref_poc, sizeof(**ref_ref_poc) * 7);
-                        const int rpoc = (poc - 32 + (rnd() % 65)) & mask;
-                        ref_poc[n] = rpoc; // update reference list
-                    }
-
-                    int i = 0;
-                    uint8_t done[7][2] = {{ 0 }};
-                    if (rf.n_mfmvs && rnd() & 1) {
-                        const int r0 = rf.mfmv[0].ref = rnd() % 7;
-                        int r1;
-                        do {
-                            r1 = rf.mfmv[0].tgt = rnd() % 7;
-                        } while (r1 == r0);
-                        const int dir = rf.mfmv[0].dir =
-                            get_poc_diff(order_hint_n_bits, ref_poc[r0],
-                                         ref_poc[r1]) < 0;
-                        done[r0][dir] = 1;
-                        i = 1;
-                    }
-                    for (; i < rf.n_mfmvs; i++) {
-                        rf.mfmv[i].tgt = -1;
-                        int r0, dir;
-                        do {
-                            r0 = rf.mfmv[i].ref = rnd() % 7;
-                            dir = rf.mfmv[i].dir = rnd() & 1;
-                        } while (done[r0][dir]);
-                        done[r0][dir] = 1;
-                    }
-                    for (int n = 0; n < rf.n_mfmvs; n++) {
-                        const int rpoc = ref_poc[rf.mfmv[n].ref];
-                        const int diff1 = get_poc_diff(order_hint_n_bits, rpoc, poc);
-                        if (abs(diff1) > 31) {
-                            rf.mfmv_ref2cur[n] = INVALID_REF2CUR;
-                        } else {
-                            rf.mfmv_ref2cur[n] = diff1;
-                            for (int m = 0; m < 7; m++) {
-                                const int rrpoc = ref_ref_poc[rf.mfmv[n].ref][m];
-                                const int diff2 = get_poc_diff(order_hint_n_bits,
-                                                               rpoc, rrpoc);
-                                rf.mfmv_ref2ref[n][m] = diff2 + 31U < 63U ? diff2 : 0;
-                                int l = 7;
-                                if (diff2)
-                                    for (l = 0; l < 7; l++)
-                                        if (rrpoc == ref_poc[l])
-                                            break;
-                                rf.mfmv_ref2idx[n][m] = l == 7 ? -1 : l;
-                                const int d1 = rf.mfmv_ref2cur[n];
-                                const int d2 = rf.mfmv_ref2ref[n][m];
-                                const int dv = div_mult[imin(abs(d2), 31)];
-                                rf.mfmv_ref2sf[n][m][0] = imin(abs(d1), 31) * dv;
-                                if ((d1 < 0) ^ (d2 < 0)) rf.mfmv_ref2sf[n][m][0] *= -1;
-                                const int d3 = d1 - d2;
-                                rf.mfmv_ref2sf[n][m][1] = imin(abs(d3), 31) * dv;
-                                if ((d3 < 0) ^ (d2 > 0)) rf.mfmv_ref2sf[n][m][1] *= -1;
-                            }
-                        }
-                    }
-
                     const int col_start8 = (rnd() % rf.iw8) & ~(sbsz8 - 1);
                     const int have_right = rf.iw8 - col_start8 > 2 * sbsz8 ?
                                            rnd() & 1 : 0;
@@ -877,71 +941,173 @@ static void check_load_tmvs_refs_fn(const Dav2dRefmvsDSPContext *const c) {
                     const int row_end8 = imin(row_start8 + sbsz8, rf.ih8);
                     assert(row_start8 < row_end8 && row_end8 <= rf.ih8);
 
-                    for (int n = 0; n < rf.n_mfmvs; n++) {
-                        refmvs_temporal_block *r = rp_ref[rf.mfmv[n].ref] =
-                            rp_ref_mem[n];
-                        for (int y = row_start8_align32; y < row_start8_align32 + 32;
-                             y += sample_step)
-                        {
-                            // initialize full rows for bench
-                            for (int x = 0; x < 256; x += sample_step) {
-                                const ptrdiff_t pos = y * stride + x;
-                                for (int n = 0; n < 2; n++) {
-                                    union mv mv;
-                                    if (rnd() & 1) {
-                                        mv.n = INVALID_MV;
-                                    } else {
-                                        mv.y = gen_mv(11, 3);
-                                        mv.x = gen_mv(11, 3);
-                                    }
-                                    const union qmv tmv =
-                                    r[pos >> 5].mv[pos & 31].mv[n] = quantize_mv(mv);
-                                    r[pos >> 5].ref[pos & 31].ref[n] =
-                                        tmv.n == INVALID_TRAJ ? -1 : rnd() % 7;
+                    // first with random temporal mvs, then with a more
+                    // realistic motion field (which is also used for the
+                    // benchmark)
+                    for (int field = 0; field < 2; field++) {
+                        rf.n_mfmvs = mfmv;
+                        const int order_hint_n_bits =
+                            field ? 7 + rnd() % 10 : 1 + (rnd() & 15);
+                        const unsigned mask = (1 << order_hint_n_bits) - 1;
+                        int poc, ref_poc[7], ref_ref_poc[7][7];
+                        if (field) {
+                            gen_gop_pocs(&poc, ref_poc, ref_ref_poc, mask);
+                        } else {
+                            poc = rnd() & mask; // current frame
+                            for (int n = 0; n < 7; n++) {
+                                const int rpoc = (poc - 32 + (rnd() % 65)) & mask;
+                                ref_poc[n] = rpoc;
+                            }
+                            for (int n = 0; n < 7; n++) {
+                                memcpy(ref_ref_poc[n], ref_poc, sizeof(**ref_ref_poc) * 7);
+                                const int rpoc = (poc - 32 + (rnd() % 65)) & mask;
+                                ref_poc[n] = rpoc; // update reference list
+                            }
+                        }
+
+                        // the realistic field uses one of the 4 nearest
+                        // references for each mfmv
+                        int cand[7], n_cand = field ? 4 : 7;
+                        for (int n = 0; n < 7; n++) {
+                            const int d =
+                                abs(get_poc_diff(order_hint_n_bits, ref_poc[n], poc));
+                            int m = n;
+                            for (; m > 0; m--) {
+                                if (!field || abs(get_poc_diff(order_hint_n_bits,
+                                                               ref_poc[cand[m - 1]],
+                                                               poc)) <= d)
+                                    break;
+                                cand[m] = cand[m - 1];
+                            }
+                            cand[m] = n;
+                        }
+
+                        int i = 0;
+                        uint8_t done[7][2] = {{ 0 }};
+                        if (rf.n_mfmvs && rnd() & 1) {
+                            const int r0 = rf.mfmv[0].ref = cand[rnd() % n_cand];
+                            int r1;
+                            do {
+                                r1 = rf.mfmv[0].tgt = rnd() % 7;
+                            } while (r1 == r0);
+                            const int dir = rf.mfmv[0].dir =
+                                get_poc_diff(order_hint_n_bits, ref_poc[r0],
+                                             ref_poc[r1]) < 0;
+                            done[r0][dir] = 1;
+                            i = 1;
+                        }
+                        for (; i < rf.n_mfmvs; i++) {
+                            rf.mfmv[i].tgt = -1;
+                            int r0, dir;
+                            do {
+                                r0 = rf.mfmv[i].ref = cand[rnd() % n_cand];
+                                dir = rf.mfmv[i].dir = rnd() & 1;
+                            } while (done[r0][dir]);
+                            done[r0][dir] = 1;
+                        }
+                        for (int n = 0; n < rf.n_mfmvs; n++) {
+                            const int rpoc = ref_poc[rf.mfmv[n].ref];
+                            const int diff1 = get_poc_diff(order_hint_n_bits, rpoc, poc);
+                            if (abs(diff1) > 31) {
+                                rf.mfmv_ref2cur[n] = INVALID_REF2CUR;
+                            } else {
+                                rf.mfmv_ref2cur[n] = diff1;
+                                for (int m = 0; m < 7; m++) {
+                                    const int rrpoc = ref_ref_poc[rf.mfmv[n].ref][m];
+                                    const int diff2 = get_poc_diff(order_hint_n_bits,
+                                                                   rpoc, rrpoc);
+                                    rf.mfmv_ref2ref[n][m] = diff2 + 31U < 63U ? diff2 : INVALID_REF2REF;
+                                    int l = 7;
+                                    if (diff2)
+                                        for (l = 0; l < 7; l++)
+                                            if (rrpoc == ref_poc[l])
+                                                break;
+                                    rf.mfmv_ref2idx[n][m] = l == 7 ? -1 : l;
+                                    const int d1 = rf.mfmv_ref2cur[n];
+                                    const int d2 = diff2 + 31U < 63U ? diff2 : 0;
+                                    const int dv = div_mult[imin(abs(d2), 31)];
+                                    rf.mfmv_ref2sf[n][m][0] = imin(abs(d1), 31) * dv;
+                                    if ((d1 < 0) ^ (d2 < 0)) rf.mfmv_ref2sf[n][m][0] *= -1;
+                                    const int d3 = d1 - d2;
+                                    rf.mfmv_ref2sf[n][m][1] = imin(abs(d3), 31) * dv;
+                                    if ((d3 < 0) ^ (d2 > 0)) rf.mfmv_ref2sf[n][m][1] *= -1;
                                 }
                             }
                         }
-                    }
-                    // write default data (that should be unclobbered)
-                    memset(c_dst_proj, 0, sizeof(*c_dst_proj) * 256);
-                    memset(a_dst_proj, 0, sizeof(*a_dst_proj) * 256);
-                    memset(c_dst_map_mem, 0, sizeof(*c_dst_map_mem) * 3);
-                    memset(a_dst_map_mem, 0, sizeof(*a_dst_map_mem) * 3);
-                    memset(c_dst_traj_mem, 0, sizeof(*c_dst_traj_mem) * 7);
-                    memset(a_dst_traj_mem, 0, sizeof(*a_dst_traj_mem) * 7);
 
-                    call_ref(&rf, c_dst_proj, stride, c_dst_traj, c_dst_map,
-                             col_start8, col_end8, row_start8, row_end8,
-                             sample_step);
-                    call_new(&rf, a_dst_proj, stride, a_dst_traj, a_dst_map,
-                             col_start8, col_end8, row_start8, row_end8,
-                             sample_step);
+                        for (int n = 0; n < rf.n_mfmvs; n++) {
+                            const int ref = rf.mfmv[n].ref;
+                            refmvs_temporal_block *r = rp_ref[ref] = rp_ref_mem[n];
+                            if (field) {
+                                int diff2[7];
+                                for (int m = 0; m < 7; m++)
+                                    diff2[m] = get_poc_diff(order_hint_n_bits, ref_poc[ref],
+                                                            ref_ref_poc[ref][m]);
+                                gen_tmv_field(r, stride, row_start8_align32, diff2);
+                                continue;
+                            }
+                            for (int y = row_start8_align32; y < row_start8_align32 + 32;
+                                 y += sample_step)
+                            {
+                                for (int x = 0; x < 256; x += sample_step) {
+                                    const ptrdiff_t pos = y * stride + x;
+                                    for (int n = 0; n < 2; n++) {
+                                        union mv mv;
+                                        if (rnd() & 1) {
+                                            mv.n = INVALID_MV;
+                                        } else {
+                                            mv.y = gen_mv(11, 3);
+                                            mv.x = gen_mv(11, 3);
+                                        }
+                                        const union qmv tmv =
+                                        r[pos >> 5].mv[pos & 31].mv[n] = quantize_mv(mv);
+                                        r[pos >> 5].ref[pos & 31].ref[n] =
+                                            tmv.n == INVALID_TRAJ ? -1 : rnd() % 7;
+                                    }
+                                }
+                            }
+                        }
+                        // write default data (that should be unclobbered)
+                        memset(c_dst_proj, 0, sizeof(*c_dst_proj) * 256);
+                        memset(a_dst_proj, 0, sizeof(*a_dst_proj) * 256);
+                        memset(c_dst_map_mem, 0x80, sizeof(*c_dst_map_mem) * 3); // 0x8080=INVALID_TRAJ
+                        memset(a_dst_map_mem, 0x80, sizeof(*a_dst_map_mem) * 3);
+                        memset(c_dst_traj_mem, 0, sizeof(*c_dst_traj_mem) * 7);
+                        memset(a_dst_traj_mem, 0, sizeof(*a_dst_traj_mem) * 7);
 
-                    // check one block before/after each, not just the parts
-                    // written to by the code, to ensure the area around it
-                    // was left unclobbered
-                    const int h8 = row_end8 - row_start8;
-                    const int col_end8_check = have_right ?
-                        imin(256, col_end8 + sample_step) : col_end8;
-                    int res = check_tip_proj(c_dst_proj, stride, a_dst_proj, stride,
-                                             imax(0, col_start8 - sample_step),
-                                             col_end8_check, h8, sample_step, 0);
-                    for (int n = 0; n < 7 && !res; n++) {
-                        res |= check_tip_traj(c_dst_traj[n], stride, a_dst_traj[n], stride,
-                                              imax(0, col_start8 - sample_step),
-                                              col_end8_check, h8, sample_step);
-                        const int mask = mfmv_sbsz8 - 1;
-                        for (int k = -1; k <= +1 && !res; k++) {
-                            const int x_start =
-                                imax(0, col_start8 - k * mfmv_sbsz8 - sample_step);
-                            const int x_end =
-                                imin(rf.iw8, ((col_end8 + mask) & ~mask) -
-                                             k * mfmv_sbsz8 +
-                                             have_right * sample_step);
-                            res |= check_tip_traj_map(c_dst_map[k + 1][n], stride,
-                                                      a_dst_map[k + 1][n], stride,
-                                                      x_start, x_end, h8,
-                                                      sample_step);
+                        call_ref(&rf, c_dst_proj, stride, c_dst_traj, c_dst_map,
+                                 col_start8, col_end8, row_start8, row_end8,
+                                 sample_step);
+                        call_new(&rf, a_dst_proj, stride, a_dst_traj, a_dst_map,
+                                 col_start8, col_end8, row_start8, row_end8,
+                                 sample_step);
+
+                        // check one block before/after each, not just the parts
+                        // written to by the code, to ensure the area around it
+                        // was left unclobbered
+                        const int h8 = row_end8 - row_start8;
+                        const int col_end8_check = have_right ?
+                            imin(256, col_end8 + sample_step) : col_end8;
+                        int res = check_tip_proj(c_dst_proj, stride, a_dst_proj, stride,
+                                                 imax(0, col_start8 - sample_step),
+                                                 col_end8_check, h8, sample_step, 0);
+                        for (int n = 0; n < 7 && !res; n++) {
+                            res |= check_tip_traj(c_dst_traj[n], stride, a_dst_traj[n], stride,
+                                                  imax(0, col_start8 - sample_step),
+                                                  col_end8_check, h8, sample_step);
+                            const int mask = mfmv_sbsz8 - 1;
+                            for (int k = -1; k <= +1 && !res; k++) {
+                                const int x_start =
+                                    imax(0, col_start8 - k * mfmv_sbsz8 - sample_step);
+                                const int x_end =
+                                    imin(rf.iw8, ((col_end8 + mask) & ~mask) -
+                                                 k * mfmv_sbsz8 +
+                                                 have_right * sample_step);
+                                res |= check_tip_traj_map(c_dst_map[k + 1][n], stride,
+                                                          a_dst_map[k + 1][n], stride,
+                                                          x_start, x_end, h8,
+                                                          sample_step);
+                            }
                         }
                     }
                     rf.iw8 = rf.ih8 = 256;
