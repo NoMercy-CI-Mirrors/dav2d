@@ -1382,6 +1382,8 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
     }
 
     if (read_frame_size(c, gb) < 0) goto error;
+    if (hdr->width > seqhdr->max_width || hdr->height > seqhdr->max_height)
+        goto error;
 #if DEBUG_FRAME_HDR
     printf("HDR: post-framesize[%dx%d]: off=%td\n",
            hdr->width, hdr->height,
