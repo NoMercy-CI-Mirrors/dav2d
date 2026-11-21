@@ -462,7 +462,7 @@ static int output_image(Dav2dContext *const c, Dav2dPicture *const out) {
     if (c->dpb_out == c->dpb_sz) c->dpb_out = 0;
     c->event_flags |= dav2d_picture_get_event_flags(&q->p);
 
-    const int error = atomic_load(q->p.error);
+    const int error = atomic_load_explicit(q->p.error, memory_order_relaxed);
     if (error || progress == FRAME_ERROR) {
         const int res = error ? error : DAV2D_ERR(EINVAL);
         dav2d_data_props_copy(&c->cached_error_props, &q->p.p.m);

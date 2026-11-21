@@ -381,12 +381,12 @@ static inline int check_tile(Dav2dTask *const t, Dav2dFrameContext *const f) {
     const int p1 = atomic_load(&ts->progress[pass]);
     if (p1 < t->by64) return 1;
     if (p1 == TILE_ERROR) dav2d_thread_picture_set_error(&f->cur, DAV2D_ERR(EINVAL));
-    int error = atomic_load(f->cur.error);
+    int error = atomic_load_explicit(f->cur.error, memory_order_relaxed);
     if (!error && pass > 0) {
         const int p2 = atomic_load(&ts->progress[pass - 1]);
         if (p2 <= t->by64) return 1;
         if (p2 == TILE_ERROR) dav2d_thread_picture_set_error(&f->cur, DAV2D_ERR(EINVAL));
-        error = atomic_load(f->cur.error);
+        error = atomic_load_explicit(f->cur.error, memory_order_relaxed);
     }
     if (!error && f->c->n_fc > 1 && !IS_KEY_OR_INTRA(f->frame_hdr) &&
         !(t->type == DAV2D_TASK_TYPE_TILE_ENTROPY && !f->entropyref_mask) &&
@@ -502,7 +502,7 @@ static inline int task_ready(const Dav2dContext *const c,
     }
     if (t->recon_progress) {
         const int p = t->type == DAV2D_TASK_TYPE_ENTROPY_PROGRESS;
-        int error = atomic_load(f->cur.error);
+        int error = atomic_load_explicit(f->cur.error, memory_order_relaxed);
         assert(!f->task_thread.done[p] || error);
         const int tile_row_base = f->frame_hdr->tiling.t.cols *
                                   f->frame_thread.next_tile_row[p];
@@ -608,7 +608,7 @@ static inline void finish_frame(Dav2dFrameContext *const f, const int res) {
 static inline void complete_task(Dav2dFrameContext *const f) {
     if (--f->task_thread.task_counter || !f->task_thread.done[0] || !f->task_thread.done[1])
         return;
-    finish_frame(f, atomic_load(f->cur.error));
+    finish_frame(f, atomic_load_explicit(f->cur.error, memory_order_relaxed));
 }
 
 static inline void abort_frame(Dav2dFrameContext *const f, const int error) {
@@ -741,7 +741,7 @@ void *dav2d_worker_task(void *data) {
                 const int inc = p ? 1 << sbsz : 1;
                 if (!p && c->n_fc > 1) {
                     atomic_store(&f->cur.progress[1],
-                                 atomic_load(f->cur.error) ?
+                                 atomic_load_explicit(f->cur.error, memory_order_relaxed) ?
                                      FRAME_ERROR :
                                  t->by64 + inc < f->sb64h ?
                                      ((unsigned) t->recon_progress) << 6 :
@@ -793,7 +793,7 @@ void *dav2d_worker_task(void *data) {
     found_unlocked:;
         if (atomic_load(c->flush))
             dav2d_thread_picture_set_error(&f->cur, DAV2D_ERR(EINVAL));
-        int error = atomic_load(f->cur.error);
+        int error = atomic_load_explicit(f->cur.error, memory_order_relaxed);
 
         // run it
         tc->f = f;
@@ -828,7 +828,7 @@ void *dav2d_worker_task(void *data) {
         case DAV2D_TASK_TYPE_INIT_CDF: {
             assert(c->n_fc > 1);
             int res = DAV2D_ERR(EINVAL);
-            if (!atomic_load(f->cur.error)) {
+            if (!atomic_load_explicit(f->cur.error, memory_order_relaxed)) {
                 if (f->frame_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_OUTPUT) {
                     res = dav2d_decode_frame_init_cdf(f);
                 } else {
@@ -899,7 +899,7 @@ void *dav2d_worker_task(void *data) {
                      atomic_fetch_add(&f->task_thread.entropy_task_counter, -1) == 1 :
                      f->frame_hdr->tiling.update == tile_idx))
                 {
-                    error = atomic_load(f->cur.error);
+                    error = atomic_load_explicit(f->cur.error, memory_order_relaxed);
                     if (!error)
                         dav2d_decode_frame_update_cdf(f);
                     if (c->n_fc > 1)
@@ -914,20 +914,20 @@ void *dav2d_worker_task(void *data) {
             continue;
         }
         case DAV2D_TASK_TYPE_DEBLOCK_COLS:
-            if (!atomic_load(f->cur.error))
+            if (!atomic_load_explicit(f->cur.error, memory_order_relaxed))
                 f->bd_fn.filter_slice_deblock_cols(f, by64);
             if (ensure_progress(ttd, f, t, DAV2D_TASK_TYPE_DEBLOCK_ROWS,
                                 &f->frame_thread.deblock_progress,
                                 &t->deblock_progress)) continue;
             // fall-through
         case DAV2D_TASK_TYPE_DEBLOCK_ROWS:
-            if (!atomic_load(f->cur.error))
+            if (!atomic_load_explicit(f->cur.error, memory_order_relaxed))
                 f->bd_fn.filter_slice_deblock_rows(f, by64);
             // signal deblock progress
             if (f->frame_hdr->deblock.level_y[0] ||
                 f->frame_hdr->deblock.level_y[1])
             {
-                error = atomic_load(f->cur.error);
+                error = atomic_load_explicit(f->cur.error, memory_order_relaxed);
                 atomic_store(&f->frame_thread.deblock_progress,
                              error ? TILE_ERROR : by64 + 1);
                 reset_task_cur_async(ttd, t->frame_idx, c->n_fc);
@@ -950,14 +950,19 @@ void *dav2d_worker_task(void *data) {
             }
             // fall-through
         case DAV2D_TASK_TYPE_CDEF:
-            if (f->lf.cdef_planes && !atomic_load(f->cur.error)) {
+            if (f->lf.cdef_planes &&
+                !atomic_load_explicit(f->cur.error, memory_order_relaxed))
+            {
                 const int res = f->bd_fn.filter_slice_cdef(tc, by64);
                 if (res) dav2d_thread_picture_set_error(&f->cur, res);
             }
             // fall-through
         case DAV2D_TASK_TYPE_LOOP_RESTORATION:
-            if (!atomic_load(f->cur.error) && f->lf.restore_planes)
+            if (!atomic_load_explicit(f->cur.error, memory_order_relaxed) &&
+                f->lf.restore_planes)
+            {
                 f->bd_fn.filter_slice_lr(f, by64);
+            }
             // fall-through
         case DAV2D_TASK_TYPE_RECONSTRUCTION_PROGRESS:
             // dummy to cover for no post-filters
@@ -969,7 +974,7 @@ void *dav2d_worker_task(void *data) {
         // if task completed [typically LR], signal picture progress as per below
         const int sb64h = f->sb64h;
         if (t->type == DAV2D_TASK_TYPE_ENTROPY_PROGRESS) {
-            error = atomic_load(f->cur.error);
+            error = atomic_load_explicit(f->cur.error, memory_order_relaxed);
             const unsigned y = by64 + sb64sz >= sb64h ? UINT_MAX :
                                (unsigned)(by64 + sb64sz) * 64;
             assert(c->task_thread.n_passes > 1);
@@ -989,7 +994,7 @@ void *dav2d_worker_task(void *data) {
                         1U << (by64 & 31));
         pthread_mutex_lock(&ttd->lock);
         by64 = get_frame_progress(c, f);
-        error = atomic_load(f->cur.error);
+        error = atomic_load_explicit(f->cur.error, memory_order_relaxed);
         const unsigned y = by64 + 1 == sb64h ? UINT_MAX : (unsigned)(by64 + 1) * 64;
         if (c->n_fc > 1)
             atomic_store(&f->cur.progress[2], error ? FRAME_ERROR : y);

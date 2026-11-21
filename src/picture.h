@@ -96,7 +96,9 @@ static inline void dav2d_thread_picture_set_error(const Dav2dThreadPicture *cons
                                                   const int error)
 {
     int old = 0;
-    while (!atomic_compare_exchange_strong(p->error, &old, error))
+    while (!atomic_compare_exchange_strong_explicit(p->error, &old, error,
+                                                    memory_order_relaxed,
+                                                    memory_order_relaxed))
         if (old == DAV2D_ERR(ENOMEM) || error != DAV2D_ERR(ENOMEM)) break;
 }
 
