@@ -848,21 +848,21 @@ void *dav2d_worker_task(void *data) {
                 add_pending(f, t);
                 pthread_mutex_lock(&ttd->lock);
             } else {
-                pthread_mutex_lock(&ttd->lock);
-                atomic_store(&ts->progress[pass], progress);
-                reset_task_cur(c, ttd, t->frame_idx);
-                error = atomic_load(f->cur.error);
                 if (!f->frame_hdr->disable_cdf_update &&
                     tc->task_thread.pass & PASS_ENTROPY &&
                     (f->seq_hdr->avg_cdf_type ?
                      atomic_fetch_add(&f->task_thread.entropy_task_counter, -1) == 1 :
                      f->frame_hdr->tiling.update == tile_idx))
                 {
+                    error = atomic_load(f->cur.error);
                     if (!error)
                         dav2d_decode_frame_update_cdf(f);
                     if (c->n_fc > 1)
                         atomic_store(f->out_cdf.progress, error ? TILE_ERROR : 1);
                 }
+                pthread_mutex_lock(&ttd->lock);
+                atomic_store(&ts->progress[pass], progress);
+                reset_task_cur(c, ttd, t->frame_idx);
                 if (atomic_fetch_sub(&f->task_thread.task_counter, 1) - 1 == 0 &&
                     atomic_load(&f->task_thread.done[0]) &&
                     (n_passes == 1 || atomic_load(&f->task_thread.done[1])))
