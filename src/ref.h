@@ -71,7 +71,7 @@ static inline void dav2d_ref_inc(Dav2dRef *const ref) {
 }
 
 static inline int dav2d_ref_is_writable(Dav2dRef *const ref) {
-    return atomic_load(&ref->ref_cnt) == 1 && ref->data;
+    return atomic_load_explicit(&ref->ref_cnt, memory_order_acquire) == 1 && ref->data;
 }
 
 #endif /* DAV2D_SRC_REF_H */
