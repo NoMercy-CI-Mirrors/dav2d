@@ -376,7 +376,6 @@ struct Dav2dFrameContext {
     } lf;
 
     struct {
-        pthread_mutex_t lock;
         pthread_cond_t cond;
         struct TaskThreadData *ttd;
         struct Dav2dTask *tasks, *tile_tasks[3], init_task;

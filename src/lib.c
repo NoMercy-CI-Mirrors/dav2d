@@ -252,14 +252,9 @@ COLD int dav2d_open(Dav2dContext **const c_out, const Dav2dSettings *const s) {
     for (unsigned n = 0; n < c->n_fc; n++) {
         Dav2dFrameContext *const f = &c->fc[n];
         if (c->n_tc > 1) {
-            if (pthread_mutex_init(&f->task_thread.lock, NULL)) goto error;
-            if (pthread_cond_init(&f->task_thread.cond, NULL)) {
-                pthread_mutex_destroy(&f->task_thread.lock);
-                goto error;
-            }
+            if (pthread_cond_init(&f->task_thread.cond, NULL)) goto error;
             if (pthread_mutex_init(&f->task_thread.pending_tasks.lock, NULL)) {
                 pthread_cond_destroy(&f->task_thread.cond);
-                pthread_mutex_destroy(&f->task_thread.lock);
                 goto error;
             }
         }
@@ -730,7 +725,6 @@ static COLD void close_internal(Dav2dContext **const c_out, int flush) {
         if (c->n_tc > 1) {
             pthread_mutex_destroy(&f->task_thread.pending_tasks.lock);
             pthread_cond_destroy(&f->task_thread.cond);
-            pthread_mutex_destroy(&f->task_thread.lock);
         }
         dav2d_free(f->frame_thread.frame_progress);
         dav2d_free(f->task_thread.tasks);

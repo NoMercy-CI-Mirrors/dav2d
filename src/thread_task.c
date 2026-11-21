@@ -937,14 +937,12 @@ void *dav2d_worker_task(void *data) {
     // t->type != DAV2D_TASK_TYPE_ENTROPY_PROGRESS
         atomic_fetch_or(&f->frame_thread.frame_progress[by64 >> 5],
                         1U << (by64 & 31));
-        pthread_mutex_lock(&f->task_thread.lock);
+        pthread_mutex_lock(&ttd->lock);
         by64 = get_frame_progress(c, f);
         error = atomic_load(f->cur.error);
         const unsigned y = by64 + 1 == sb64h ? UINT_MAX : (unsigned)(by64 + 1) * 64;
         if (c->n_fc > 1)
             atomic_store(&f->cur.progress[2], error ? FRAME_ERROR : y);
-        pthread_mutex_unlock(&f->task_thread.lock);
-        pthread_mutex_lock(&ttd->lock);
         if (by64 + 1 == sb64h)
             f->task_thread.done[0] = 1;
         const int num_tasks = --f->task_thread.task_counter;
