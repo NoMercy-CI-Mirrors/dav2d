@@ -5509,11 +5509,11 @@ void dav2d_decode_frame_exit(Dav2dFrameContext *const f, int retval) {
     for (int i = 0; i < 7; i++) {
         if (f->refp[i].p.frame_hdr) {
             if (!retval && c->n_fc > 1 && c->strict_std_compliance &&
-                atomic_load(&f->refp[i].progress[2]) == FRAME_ERROR)
+                atomic_load_explicit(&f->refp[i].progress[2], memory_order_relaxed) == FRAME_ERROR)
             {
                 retval = DAV2D_ERR(EINVAL);
                 dav2d_thread_picture_set_error(&f->cur, retval);
-                atomic_store(&f->cur.progress[2], FRAME_ERROR);
+                atomic_store_explicit(&f->cur.progress[2], FRAME_ERROR, memory_order_release);
             }
             dav2d_thread_picture_unref(&f->refp[i]);
         }
@@ -6079,7 +6079,7 @@ error:
         res = 0;
         if (c->n_fc > 1)
             for (int i = 0; i < 3; i++)
-                atomic_store(&f->cur.progress[i], FRAME_ERROR);
+                atomic_store_explicit(&f->cur.progress[i], FRAME_ERROR, memory_order_release);
     }
     dav2d_thread_picture_unref(&f->cur);
     dav2d_ref_dec(&f->cur_segmap_ref);
