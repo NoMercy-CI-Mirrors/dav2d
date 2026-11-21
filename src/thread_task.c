@@ -176,34 +176,29 @@ static inline void insert_task(Dav2dFrameContext *const f,
     insert_tasks(f, t, t, cond_signal);
 }
 
-static inline void add_pending(Dav2dFrameContext *const f, Dav2dTask *const t) {
-    pthread_mutex_lock(&f->task_thread.pending_tasks.lock);
-    t->next = NULL;
-    if (!f->task_thread.pending_tasks.head)
-        f->task_thread.pending_tasks.head = t;
-    else
-        f->task_thread.pending_tasks.tail->next = t;
-    f->task_thread.pending_tasks.tail = t;
-    atomic_store(&f->task_thread.pending_tasks.merge, 1);
-    pthread_mutex_unlock(&f->task_thread.pending_tasks.lock);
+static inline void add_pending(Dav2dFrameContext *const f,
+                               Dav2dTask *const first, Dav2dTask *const last)
+{
+    uintptr_t head = atomic_load_explicit(&f->task_thread.pending_tasks,
+                                          memory_order_relaxed);
+    do {
+        last->next = (Dav2dTask *) head;
+    } while (!atomic_compare_exchange_weak_explicit(&f->task_thread.pending_tasks,
+                                                    &head, (uintptr_t) first,
+                                                    memory_order_release,
+                                                    memory_order_relaxed));
 }
 
 static inline int merge_pending_frame(Dav2dFrameContext *const f) {
-    int const merge = atomic_load(&f->task_thread.pending_tasks.merge);
-    if (merge) {
-        pthread_mutex_lock(&f->task_thread.pending_tasks.lock);
-        Dav2dTask *t = f->task_thread.pending_tasks.head;
-        f->task_thread.pending_tasks.head = NULL;
-        f->task_thread.pending_tasks.tail = NULL;
-        atomic_store(&f->task_thread.pending_tasks.merge, 0);
-        pthread_mutex_unlock(&f->task_thread.pending_tasks.lock);
-        while (t) {
-            Dav2dTask *const tmp = t->next;
-            insert_task(f, t, 0);
-            t = tmp;
-        }
+    if (!atomic_load_explicit(&f->task_thread.pending_tasks, memory_order_relaxed)) return 0;
+    Dav2dTask *t = (Dav2dTask *) atomic_exchange_explicit(&f->task_thread.pending_tasks, 0,
+                                                          memory_order_acquire);
+    while (t) {
+        Dav2dTask *const tmp = t->next;
+        insert_task(f, t, 0);
+        t = tmp;
     }
-    return merge;
+    return 1;
 }
 
 static inline int merge_pending(const Dav2dContext *const c) {
@@ -318,13 +313,9 @@ int dav2d_task_create_tile_sbrow(Dav2dFrameContext *const f) {
             prev_t = pf_t;
         }
     }
-    prev_t->next = NULL;
 
-    assert(f->task_thread.pending_tasks.head == NULL);
-    f->task_thread.pending_tasks.head = f->task_thread.tile_tasks[0];
-    f->task_thread.pending_tasks.tail = prev_t;
     atomic_store(&f->task_thread.init_done, 1);
-    atomic_store(&f->task_thread.pending_tasks.merge, 1);
+    add_pending(f, f->task_thread.tile_tasks[0], prev_t);
 
     return 0;
 }
@@ -374,7 +365,7 @@ static inline int ensure_progress(struct TaskThreadData *const ttd,
         t->type = type;
         t->recon_progress = t->deblock_progress = 0;
         *target = t->by64;
-        add_pending(f, t);
+        add_pending(f, t, t);
         pthread_mutex_lock(&ttd->lock);
         return 1;
     }
@@ -829,7 +820,7 @@ void *dav2d_worker_task(void *data) {
             } else {
                 t->type = DAV2D_TASK_TYPE_INIT_CDF;
                 if (p1) goto found_unlocked;
-                add_pending(f, t);
+                add_pending(f, t, t);
                 pthread_mutex_lock(&ttd->lock);
             }
             continue;
@@ -899,7 +890,7 @@ void *dav2d_worker_task(void *data) {
                     signal_if_ready(c, ttd);
                     goto found_unlocked;
                 }
-                add_pending(f, t);
+                add_pending(f, t, t);
                 pthread_mutex_lock(&ttd->lock);
             } else {
                 if (!f->frame_hdr->disable_cdf_update &&
@@ -951,7 +942,7 @@ void *dav2d_worker_task(void *data) {
                     if (~prog & (1U << ((by64 - 1) & 31))) {
                         t->type = DAV2D_TASK_TYPE_CDEF;
                         t->recon_progress = t->deblock_progress = 0;
-                        add_pending(f, t);
+                        add_pending(f, t, t);
                         pthread_mutex_lock(&ttd->lock);
                         continue;
                     }
