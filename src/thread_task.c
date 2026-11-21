@@ -246,7 +246,7 @@ static int create_filter_sbrow(Dav2dFrameContext *const f,
     } else {
         memset(f->frame_thread.frame_progress, 0, prog_sz * sizeof(atomic_uint));
         memset(f->frame_thread.copy_db_progress, 0, prog_sz * sizeof(atomic_uint));
-        atomic_store(&f->frame_thread.deblock_progress, 0);
+        atomic_store_explicit(&f->frame_thread.deblock_progress, 0, memory_order_relaxed);
     }
     f->frame_thread.next_tile_row[is_entropy_pass] = 0;
 
@@ -362,7 +362,7 @@ static inline int ensure_progress(struct TaskThreadData *const ttd,
 {
     // deblock_rows (non-LR portion) depends on deblock of previous sbrow,
     // so ensure that completed. if not, re-add to task-queue; else, fall-through
-    int p1 = atomic_load(state);
+    int p1 = atomic_load_explicit(state, memory_order_acquire);
     if (p1 < t->by64) {
         t->type = type;
         t->recon_progress = t->deblock_progress = 0;
@@ -530,11 +530,11 @@ static inline int task_ready(const Dav2dContext *const c,
     }
     if (t->type == DAV2D_TASK_TYPE_CDEF) {
         atomic_uint *prog = f->frame_thread.copy_db_progress;
-        const int p1 = atomic_load(&prog[(t->by64 - 1) >> 5]);
+        const int p1 = atomic_load_explicit(&prog[(t->by64 - 1) >> 5], memory_order_acquire);
         return !!(p1 & (1U << ((t->by64 - 1) & 31)));
     }
     assert(t->deblock_progress);
-    const int p1 = atomic_load(&f->frame_thread.deblock_progress);
+    const int p1 = atomic_load_explicit(&f->frame_thread.deblock_progress, memory_order_acquire);
     if (p1 >= t->deblock_progress) {
         if (p1 == TILE_ERROR)
             dav2d_thread_picture_set_error(&f->cur, DAV2D_ERR(EINVAL));
@@ -939,17 +939,19 @@ void *dav2d_worker_task(void *data) {
                 f->frame_hdr->deblock.level_y[1])
             {
                 error = atomic_load_explicit(f->cur.error, memory_order_relaxed);
-                atomic_store(&f->frame_thread.deblock_progress,
-                             error ? TILE_ERROR : by64 + 1);
+                atomic_store_explicit(&f->frame_thread.deblock_progress,
+                                      error ? TILE_ERROR : by64 + 1, memory_order_release);
                 reset_task_cur_async(ttd, t->frame_idx, c->n_fc);
                 signal_if_ready(c, ttd);
             } else if (f->lf.cdef_planes || f->lf.restore_planes) {
-                atomic_fetch_or(&f->frame_thread.copy_db_progress[by64 >> 5],
-                                1U << (by64 & 31));
+                atomic_fetch_or_explicit(&f->frame_thread.copy_db_progress[by64 >> 5],
+                                         1U << (by64 & 31), memory_order_release);
                 // CDEF needs the top buffer to be saved by lr_copy_lpf of the
                 // previous sbrow
                 if (by64) {
-                    int prog = atomic_load(&f->frame_thread.copy_db_progress[(by64 - 1) >> 5]);
+                    int prog =
+                        atomic_load_explicit(&f->frame_thread.copy_db_progress[(by64 - 1) >> 5],
+                                             memory_order_acquire);
                     if (~prog & (1U << ((by64 - 1) & 31))) {
                         t->type = DAV2D_TASK_TYPE_CDEF;
                         t->recon_progress = t->deblock_progress = 0;
