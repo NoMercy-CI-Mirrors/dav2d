@@ -380,12 +380,12 @@ static inline int check_tile(Dav2dTask *const t, Dav2dFrameContext *const f) {
         n_passes - 1 : t->type != DAV2D_TASK_TYPE_TILE_ENTROPY;
     const int tile_idx = (int)(t - f->task_thread.tile_tasks[pass]);
     Dav2dTileState *const ts = &f->ts[tile_idx];
-    const int p1 = atomic_load(&ts->progress[pass]);
+    const int p1 = atomic_load_explicit(&ts->progress[pass], memory_order_relaxed);
     if (p1 < t->by64) return 1;
     if (p1 == TILE_ERROR) dav2d_thread_picture_set_error(&f->cur, DAV2D_ERR(EINVAL));
     int error = atomic_load_explicit(f->cur.error, memory_order_relaxed);
     if (!error && pass > 0) {
-        const int p2 = atomic_load(&ts->progress[pass - 1]);
+        const int p2 = atomic_load_explicit(&ts->progress[pass - 1], memory_order_acquire);
         if (p2 <= t->by64) return 1;
         if (p2 == TILE_ERROR) dav2d_thread_picture_set_error(&f->cur, DAV2D_ERR(EINVAL));
         error = atomic_load_explicit(f->cur.error, memory_order_relaxed);
@@ -519,7 +519,7 @@ static inline int task_ready(const Dav2dContext *const c,
         const int pass = p ? 0 : c->task_thread.n_passes - 1;
         for (int tc = 0; tc < f->frame_hdr->tiling.t.cols; tc++) {
             Dav2dTileState *const ts = &f->ts[tile_row_base + tc];
-            const int p2 = atomic_load(&ts->progress[pass]);
+            const int p2 = atomic_load_explicit(&ts->progress[pass], memory_order_acquire);
             if (p2 < t->recon_progress) return 0;
             if (p2 == TILE_ERROR)
                 dav2d_thread_picture_set_error(&f->cur, DAV2D_ERR(EINVAL));
@@ -892,7 +892,7 @@ void *dav2d_worker_task(void *data) {
             if (((by64 + sb64sz) << 4) < ts->tiling.row_end) {
                 t->by64 += sb64sz;
                 t->deps_skip = 0;
-                atomic_store(&ts->progress[pass], progress);
+                atomic_store_explicit(&ts->progress[pass], progress, memory_order_release);
                 if (!pass && !check_tile(t, f)) {
                     reset_task_cur_async(ttd, t->frame_idx, c->n_fc);
                     signal_if_ready(c, ttd);
@@ -916,7 +916,7 @@ void *dav2d_worker_task(void *data) {
                                               memory_order_release);
                 }
                 pthread_mutex_lock(&ttd->lock);
-                atomic_store(&ts->progress[pass], progress);
+                atomic_store_explicit(&ts->progress[pass], progress, memory_order_relaxed);
                 reset_task_cur(c, ttd, t->frame_idx);
                 complete_task(f);
                 assert(f->task_thread.task_counter >= 0);
