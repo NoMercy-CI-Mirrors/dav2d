@@ -4864,7 +4864,7 @@ int dav2d_decode_tile_sbrow(Dav2dTaskContext *const t) {
             {
                 dav2d_refmvs_reset_sb(&t->rt, t->by, t->bx);
             }
-            if (atomic_load_explicit(c->flush, memory_order_acquire))
+            if (atomic_load_explicit(c->flush, memory_order_relaxed))
                 return 1;
             int dir = 0;
             if (f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_OUTPUT) {
@@ -4892,7 +4892,7 @@ int dav2d_decode_tile_sbrow(Dav2dTaskContext *const t) {
         memset(t->is_coded, 0, sizeof(t->is_coded));
         t->lf_mask = f->lf.mask + (t->bx >> 6) + sb256y * f->sb256w;
         t->a = f->a + tile_row * f->sb256w + (t->bx >> 6);
-        if (atomic_load_explicit(c->flush, memory_order_acquire))
+        if (atomic_load_explicit(c->flush, memory_order_relaxed))
             return 1;
         switch (root_bs) {
         default: dav2d_unreachable();

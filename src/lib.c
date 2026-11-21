@@ -629,7 +629,7 @@ void dav2d_flush(Dav2dContext *const c) {
     dav2d_ref_dec(&c->itut_t35_ref);
 
     if (c->n_fc == 1 && c->n_tc == 1) return;
-    atomic_store(c->flush, 1);
+    atomic_store_explicit(c->flush, 1, memory_order_relaxed);
 
     if (c->n_tc > 1) {
         pthread_mutex_lock(&c->task_thread.lock);
@@ -664,7 +664,7 @@ void dav2d_flush(Dav2dContext *const c) {
         }
         c->frame_thread.next = 0;
     }
-    atomic_store(c->flush, 0);
+    atomic_store_explicit(c->flush, 0, memory_order_relaxed);
 }
 
 COLD void dav2d_close(Dav2dContext **const c_out) {
