@@ -780,8 +780,7 @@ void *dav2d_worker_task(void *data) {
                 }
             }
             if (f->frame_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_OUTPUT &&
-                (f->frame_hdr->disable_cdf_update ||
-                 (!f->task_thread.update_set && !f->seq_hdr->avg_cdf_type)))
+                f->frame_hdr->disable_cdf_update)
             {
                 atomic_store(f->out_cdf.progress, res < 0 ? TILE_ERROR : 1);
             }
@@ -856,10 +855,9 @@ void *dav2d_worker_task(void *data) {
                 error = atomic_load(f->cur.error);
                 if (!f->frame_hdr->disable_cdf_update &&
                     tc->task_thread.pass & PASS_ENTROPY &&
-                    ((f->task_thread.update_set &&
-                      f->frame_hdr->tiling.update == tile_idx) ||
-                     (f->seq_hdr->avg_cdf_type &&
-                      atomic_fetch_add(&f->task_thread.entropy_task_counter, -1) == 1)))
+                    (f->seq_hdr->avg_cdf_type ?
+                     atomic_fetch_add(&f->task_thread.entropy_task_counter, -1) == 1 :
+                     f->frame_hdr->tiling.update == tile_idx))
                 {
                     if (!error)
                         dav2d_decode_frame_update_cdf(f);

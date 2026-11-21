@@ -5390,7 +5390,6 @@ int dav2d_decode_frame_init_cdf(Dav2dFrameContext *const f) {
 
     // parse individual tiles per tile group
     int tile_row = 0, tile_col = 0;
-    f->task_thread.update_set = 0;
     for (int i = 0; i < f->n_tile_data; i++) {
         const uint8_t *data = f->tile[i].data.data;
         size_t size = f->tile[i].data.sz;
@@ -5416,12 +5415,6 @@ int dav2d_decode_frame_init_cdf(Dav2dFrameContext *const f) {
             if (tile_col == f->frame_hdr->tiling.t.cols) {
                 tile_col = 0;
                 tile_row++;
-            }
-            if (j == f->frame_hdr->tiling.update && !f->frame_hdr->disable_cdf_update &&
-                !(f->seq_hdr->avg_cdf_type && f->frame_hdr->tiling.t.log2_cols +
-                                              f->frame_hdr->tiling.t.log2_rows))
-            {
-                f->task_thread.update_set = 1;
             }
             data += tile_sz;
             size -= tile_sz;
@@ -5585,11 +5578,8 @@ int dav2d_decode_frame(Dav2dFrameContext *const f) {
             if (!res) res = f->task_thread.retval;
         } else {
             res = dav2d_decode_frame_main(f);
-            if (!res && !f->frame_hdr->disable_cdf_update &&
-                (f->task_thread.update_set || f->seq_hdr->avg_cdf_type))
-            {
+            if (!res && !f->frame_hdr->disable_cdf_update)
                 dav2d_decode_frame_update_cdf(f);
-            }
         }
     }
     dav2d_decode_frame_exit(f, res);
