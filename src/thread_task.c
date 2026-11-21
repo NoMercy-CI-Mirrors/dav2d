@@ -471,13 +471,14 @@ static inline Dav2dTask *find_init_task(const Dav2dContext *const c,
         assert(t->type == DAV2D_TASK_TYPE_INIT_CDF);
         int p1;
         if (!f->use_pri_sec_cdf) {
-            p1 = f->in_cdf.progress ? atomic_load(f->in_cdf.progress) : 1;
+            p1 = f->in_cdf.progress ?
+                 atomic_load_explicit(f->in_cdf.progress, memory_order_acquire) : 1;
         } else {
             p1 = f->src_cdf[0].progress ?
-                 atomic_load(f->src_cdf[0].progress) : 1;
+                 atomic_load_explicit(f->src_cdf[0].progress, memory_order_acquire) : 1;
             if (p1 == 1)
                 p1 = f->src_cdf[1].progress ?
-                     atomic_load(f->src_cdf[1].progress) : 1;
+                     atomic_load_explicit(f->src_cdf[1].progress, memory_order_acquire) : 1;
         }
         if (p1) {
             if (p1 == TILE_ERROR)
@@ -809,13 +810,15 @@ void *dav2d_worker_task(void *data) {
             int res = dav2d_decode_frame_init(f);
             int p1;
             if (!f->use_pri_sec_cdf) {
-                p1 = f->in_cdf.progress ? atomic_load(f->in_cdf.progress) : 1;
+                p1 = f->in_cdf.progress ?
+                     atomic_load_explicit(f->in_cdf.progress, memory_order_acquire) : 1;
             } else {
                 p1 = f->src_cdf[0].progress ?
-                     atomic_load(f->src_cdf[0].progress) : 1;
+                     atomic_load_explicit(f->src_cdf[0].progress, memory_order_acquire) : 1;
                 if (p1 == 1)
                     p1 = f->src_cdf[1].progress ?
-                         atomic_load(f->src_cdf[1].progress) : 1;
+                         atomic_load_explicit(f->src_cdf[1].progress,
+                                              memory_order_acquire) : 1;
             }
             if (res || p1 == TILE_ERROR) {
                 pthread_mutex_lock(&ttd->lock);
@@ -843,7 +846,8 @@ void *dav2d_worker_task(void *data) {
             if (f->frame_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_OUTPUT &&
                 f->frame_hdr->disable_cdf_update)
             {
-                atomic_store(f->out_cdf.progress, res < 0 ? TILE_ERROR : 1);
+                atomic_store_explicit(f->out_cdf.progress, res < 0 ? TILE_ERROR : 1,
+                                      memory_order_release);
             }
             if (!res) res = dav2d_task_create_tile_sbrow(f);
             pthread_mutex_lock(&ttd->lock);
@@ -900,14 +904,16 @@ void *dav2d_worker_task(void *data) {
                 if (!f->frame_hdr->disable_cdf_update &&
                     tc->task_thread.pass & PASS_ENTROPY &&
                     (f->seq_hdr->avg_cdf_type ?
-                     atomic_fetch_add(&f->task_thread.entropy_task_counter, -1) == 1 :
+                     atomic_fetch_sub_explicit(&f->task_thread.entropy_task_counter, 1,
+                                               memory_order_acq_rel) == 1 :
                      f->frame_hdr->tiling.update == tile_idx))
                 {
                     error = atomic_load_explicit(f->cur.error, memory_order_relaxed);
                     if (!error)
                         dav2d_decode_frame_update_cdf(f);
                     if (c->n_fc > 1)
-                        atomic_store(f->out_cdf.progress, error ? TILE_ERROR : 1);
+                        atomic_store_explicit(f->out_cdf.progress, error ? TILE_ERROR : 1,
+                                              memory_order_release);
                 }
                 pthread_mutex_lock(&ttd->lock);
                 atomic_store(&ts->progress[pass], progress);

@@ -5423,8 +5423,9 @@ int dav2d_decode_frame_init_cdf(Dav2dFrameContext *const f) {
     // tile CDFs won't adapt, so the output CDFs can be derived right away
     if (f->frame_hdr->disable_cdf_update)
         dav2d_decode_frame_update_cdf(f);
-    atomic_store(&f->task_thread.entropy_task_counter,
-                 f->frame_hdr->tiling.t.cols * f->frame_hdr->tiling.t.rows);
+    atomic_store_explicit(&f->task_thread.entropy_task_counter,
+                          f->frame_hdr->tiling.t.cols * f->frame_hdr->tiling.t.rows,
+                          memory_order_relaxed);
 
     return 0;
 }
@@ -5450,8 +5451,9 @@ void dav2d_decode_tip_frame_init(Dav2dFrameContext *const f) {
                     atomic_init(&ts->progress[p], ts->tiling.row_start >> 4);
         }
     }
-    atomic_store(&f->task_thread.entropy_task_counter,
-                 f->frame_hdr->tiling.t.cols * f->frame_hdr->tiling.t.rows);
+    atomic_store_explicit(&f->task_thread.entropy_task_counter,
+                          f->frame_hdr->tiling.t.cols * f->frame_hdr->tiling.t.rows,
+                          memory_order_relaxed);
 }
 
 int dav2d_decode_frame_main(Dav2dFrameContext *const f) {
@@ -5526,7 +5528,8 @@ void dav2d_decode_frame_exit(Dav2dFrameContext *const f, int retval) {
     }
     if (f->frame_hdr && f->frame_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_OUTPUT) {
         if (f->out_cdf.progress)
-            atomic_store(f->out_cdf.progress, retval == 0 ? 1 : TILE_ERROR);
+            atomic_store_explicit(f->out_cdf.progress, retval == 0 ? 1 : TILE_ERROR,
+                                  memory_order_release);
         dav2d_cdf_thread_unref(&f->out_cdf);
     }
     dav2d_ref_dec(&f->cur_segmap_ref);
