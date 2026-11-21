@@ -35,8 +35,8 @@
 #define FRAME_ERROR (UINT_MAX - 1)
 #define TILE_ERROR (INT_MAX - 1)
 
-// these functions assume the task scheduling lock is already taken
-int dav2d_task_create_tile_sbrow(Dav2dFrameContext *f, int pass, int cond_signal);
+int dav2d_task_create_tile_sbrow(Dav2dFrameContext *f);
+// assumes the task scheduling lock is already taken
 void dav2d_task_frame_init(Dav2dFrameContext *f);
 
 void dav2d_task_delayed_fg(Dav2dContext *c, Dav2dPicture *out, const Dav2dPicture *in);

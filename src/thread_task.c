@@ -267,75 +267,64 @@ static int create_filter_sbrow(Dav2dFrameContext *const f,
     return 0;
 }
 
-int dav2d_task_create_tile_sbrow(Dav2dFrameContext *const f, const int pass,
-                                 const int cond_signal)
-{
-    Dav2dTask *tasks = f->task_thread.tile_tasks[0];
+int dav2d_task_create_tile_sbrow(Dav2dFrameContext *const f) {
     const int n_passes = f->c->task_thread.n_passes;
     const int num_tasks = f->frame_hdr->tiling.t.cols * f->frame_hdr->tiling.t.rows;
-    if (!pass) {
-        int alloc_num_tasks = num_tasks * n_passes;
-        if (alloc_num_tasks > f->task_thread.num_tile_tasks) {
-            const size_t size = sizeof(Dav2dTask) * alloc_num_tasks;
-            tasks = dav2d_realloc(ALLOC_COMMON_CTX, f->task_thread.tile_tasks[0], size);
-            if (!tasks) return DAV2D_ERR(ENOMEM);
-            memset(tasks, 0, size);
-            f->task_thread.tile_tasks[0] = tasks;
-            f->task_thread.num_tile_tasks = alloc_num_tasks;
-        }
-        f->task_thread.tile_tasks[1] = tasks + num_tasks;
-        f->task_thread.tile_tasks[2] = tasks + num_tasks * 2;
+    const int alloc_num_tasks = num_tasks * n_passes;
+    Dav2dTask *tasks = f->task_thread.tile_tasks[0];
+    if (alloc_num_tasks > f->task_thread.num_tile_tasks) {
+        const size_t size = sizeof(Dav2dTask) * alloc_num_tasks;
+        tasks = dav2d_realloc(ALLOC_COMMON_CTX, f->task_thread.tile_tasks[0], size);
+        if (!tasks) return DAV2D_ERR(ENOMEM);
+        memset(tasks, 0, size);
+        f->task_thread.tile_tasks[0] = tasks;
+        f->task_thread.num_tile_tasks = alloc_num_tasks;
     }
-    tasks += num_tasks * pass;
+    f->task_thread.tile_tasks[1] = tasks + num_tasks;
+    f->task_thread.tile_tasks[2] = tasks + num_tasks * 2;
 
-    Dav2dTask *pf_t = NULL;
-    if (!(n_passes == 3 && pass == 1)) {
-        const int res = create_filter_sbrow(f, pass + 1 != n_passes, &pf_t);
-        if (res) return res;
-    }
+    atomic_store(&f->task_thread.done[0], 0);
+    atomic_store(&f->task_thread.done[1], 0);
 
     Dav2dTask *prev_t = NULL;
-    for (int tile_idx = 0; tile_idx < num_tasks; tile_idx++) {
-        Dav2dTileState *const ts = &f->ts[tile_idx];
-        Dav2dTask *t = &tasks[tile_idx];
-        t->by64 = ts->tiling.row_start >> 4;
-        if (pf_t && t->by64) {
+    for (int pass = 0; pass < n_passes; pass++, tasks += num_tasks) {
+        Dav2dTask *pf_t = NULL;
+        if (!(n_passes == 3 && pass == 1)) {
+            const int res = create_filter_sbrow(f, pass + 1 != n_passes, &pf_t);
+            if (res) return res;
+        }
+
+        for (int tile_idx = 0; tile_idx < num_tasks; tile_idx++) {
+            Dav2dTileState *const ts = &f->ts[tile_idx];
+            Dav2dTask *t = &tasks[tile_idx];
+            t->by64 = ts->tiling.row_start >> 4;
+            if (pf_t && t->by64) {
+                prev_t->next = pf_t;
+                prev_t = pf_t;
+                pf_t = NULL;
+            }
+            t->recon_progress = 0;
+            t->deblock_progress = 0;
+            t->deps_skip = 0;
+            t->type = pass + 1 == n_passes ? DAV2D_TASK_TYPE_TILE_RECONSTRUCTION :
+                      !pass ? DAV2D_TASK_TYPE_TILE_ENTROPY :
+                      DAV2D_TASK_TYPE_TILE_MV_RESOLUTION;
+            t->frame_idx = (int)(f - f->c->fc);
+            if (prev_t) prev_t->next = t;
+            prev_t = t;
+        }
+        if (pf_t) {
             prev_t->next = pf_t;
             prev_t = pf_t;
-            pf_t = NULL;
         }
-        t->recon_progress = 0;
-        t->deblock_progress = 0;
-        t->deps_skip = 0;
-        t->type = pass + 1 == n_passes ? DAV2D_TASK_TYPE_TILE_RECONSTRUCTION :
-                  !pass ? DAV2D_TASK_TYPE_TILE_ENTROPY :
-                  DAV2D_TASK_TYPE_TILE_MV_RESOLUTION;
-        t->frame_idx = (int)(f - f->c->fc);
-        if (prev_t) prev_t->next = t;
-        prev_t = t;
-    }
-    if (pf_t) {
-        prev_t->next = pf_t;
-        prev_t = pf_t;
     }
     prev_t->next = NULL;
 
-    if (!pass || pass + 1 == n_passes)
-        atomic_store(&f->task_thread.done[pass + 1 != n_passes], 0);
-
-    // XXX in theory this could be done locklessly, at this point they are no
-    // tasks in the frameQ, so no other runner should be using this lock, but
-    // we must add both passes at once
-    pthread_mutex_lock(&f->task_thread.pending_tasks.lock);
-    assert(f->task_thread.pending_tasks.head == NULL || pass > 0);
-    if (!f->task_thread.pending_tasks.head)
-        f->task_thread.pending_tasks.head = &tasks[0];
-    else
-        f->task_thread.pending_tasks.tail->next = &tasks[0];
+    assert(f->task_thread.pending_tasks.head == NULL);
+    f->task_thread.pending_tasks.head = f->task_thread.tile_tasks[0];
     f->task_thread.pending_tasks.tail = prev_t;
-    atomic_store(&f->task_thread.pending_tasks.merge, 1);
     atomic_store(&f->task_thread.init_done, 1);
-    pthread_mutex_unlock(&f->task_thread.pending_tasks.lock);
+    atomic_store(&f->task_thread.pending_tasks.merge, 1);
 
     return 0;
 }
@@ -597,30 +586,22 @@ void *dav2d_worker_task(void *data) {
                 t = f->task_thread.task_head;
                 if (!t) continue;
                 if (t->type == DAV2D_TASK_TYPE_INIT) goto found;
-                if (t->type == DAV2D_TASK_TYPE_INIT_CDF) {
-                    // XXX This can be a simple else, if adding tasks of both
-                    // passes at once (in dav2d_task_create_tile_sbrow).
-                    // Adding the tasks to the pending Q can result in a
-                    // thread merging them before setting init_done.
-                    // We will need to set init_done before adding to the
-                    // pending Q, so maybe return the tasks, set init_done,
-                    // and add to pending Q only then.
-                    int p1;
-                    if (!f->use_pri_sec_cdf) {
-                        p1 = f->in_cdf.progress ?
-                             atomic_load(f->in_cdf.progress) : 1;
-                    } else {
-                        p1 = f->src_cdf[0].progress ?
-                             atomic_load(f->src_cdf[0].progress) : 1;
-                        if (p1 == 1)
-                            p1 = f->src_cdf[1].progress ?
-                                 atomic_load(f->src_cdf[1].progress) : 1;
-                    }
-                    if (p1) {
-                        if (p1 == TILE_ERROR)
-                            dav2d_thread_picture_set_error(&f->cur, DAV2D_ERR(EINVAL));
-                        goto found;
-                    }
+                assert(t->type == DAV2D_TASK_TYPE_INIT_CDF);
+                int p1;
+                if (!f->use_pri_sec_cdf) {
+                    p1 = f->in_cdf.progress ?
+                         atomic_load(f->in_cdf.progress) : 1;
+                } else {
+                    p1 = f->src_cdf[0].progress ?
+                         atomic_load(f->src_cdf[0].progress) : 1;
+                    if (p1 == 1)
+                        p1 = f->src_cdf[1].progress ?
+                             atomic_load(f->src_cdf[1].progress) : 1;
+                }
+                if (p1) {
+                    if (p1 == TILE_ERROR)
+                        dav2d_thread_picture_set_error(&f->cur, DAV2D_ERR(EINVAL));
+                    goto found;
                 }
             }
         }
@@ -784,22 +765,11 @@ void *dav2d_worker_task(void *data) {
             {
                 atomic_store(f->out_cdf.progress, res < 0 ? TILE_ERROR : 1);
             }
-            // pass 0 memory allocation can fail
-            if (!res) res = dav2d_task_create_tile_sbrow(f, 0, 0);
-            if (!res) {
-                assert(c->n_fc > 1);
-                const int n_passes = c->task_thread.n_passes;
-                for (int p = 1; p < n_passes; p++) {
-                    const int res = dav2d_task_create_tile_sbrow(f, p, 0);
-                    assert(!res);
-                    (void) res;
-                }
-                pthread_mutex_lock(&ttd->lock);
-            } else {
-                pthread_mutex_lock(&ttd->lock);
+            if (!res) res = dav2d_task_create_tile_sbrow(f);
+            pthread_mutex_lock(&ttd->lock);
+            if (res) {
                 abort_frame(f, res);
                 reset_task_cur(c, ttd, t->frame_idx);
-                atomic_store(&f->task_thread.init_done, 1);
             }
             continue;
         }

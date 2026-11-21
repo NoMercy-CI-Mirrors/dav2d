@@ -5561,9 +5561,7 @@ int dav2d_decode_frame(Dav2dFrameContext *const f) {
     // wait until all threads have completed
     if (!res) {
         if (c->n_tc > 1) {
-            const int n_passes = c->task_thread.n_passes;
-            for (int p = 0; p < n_passes && !res; p++)
-                res = dav2d_task_create_tile_sbrow(f, p, 1);
+            res = dav2d_task_create_tile_sbrow(f);
             pthread_mutex_lock(&f->task_thread.ttd->lock);
             pthread_cond_signal(&f->task_thread.ttd->cond);
             if (!res) {
