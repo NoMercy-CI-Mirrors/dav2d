@@ -838,14 +838,13 @@ void *dav2d_worker_task(void *data) {
             if (((by64 + sb64sz) << 4) < ts->tiling.row_end) {
                 t->by64 += sb64sz;
                 t->deps_skip = 0;
-                if (!check_tile(t, f)) {
-                    atomic_store(&ts->progress[pass], progress);
+                atomic_store(&ts->progress[pass], progress);
+                if (!pass && !check_tile(t, f)) {
                     reset_task_cur_async(ttd, t->frame_idx, c->n_fc);
                     if (!atomic_fetch_or(&ttd->cond_signaled, 1))
                         pthread_cond_signal(&ttd->cond);
                     goto found_unlocked;
                 }
-                atomic_store(&ts->progress[pass], progress);
                 add_pending(f, t);
                 pthread_mutex_lock(&ttd->lock);
             } else {
