@@ -382,9 +382,10 @@ struct Dav2dFrameContext {
         struct Dav2dTask *tasks, *tile_tasks[3], init_task;
         int num_tasks, num_tile_tasks;
         atomic_int init_done;
-        atomic_int done[2];
+        int done[2];
         int retval;
-        atomic_int task_counter, entropy_task_counter;
+        int task_counter;
+        atomic_int entropy_task_counter;
         struct Dav2dTask *task_head, *task_tail;
         // Points to the task directly before the cur pointer in the queue.
         // This cur pointer is theoretical here, we actually keep track of the

@@ -5566,7 +5566,7 @@ int dav2d_decode_frame(Dav2dFrameContext *const f) {
             pthread_cond_signal(&f->task_thread.ttd->cond);
             if (!res) {
                 while (!f->task_thread.done[0] ||
-                       atomic_load(&f->task_thread.task_counter) > 0)
+                       f->task_thread.task_counter > 0)
                 {
                     pthread_cond_wait(&f->task_thread.cond,
                                       &f->task_thread.ttd->lock);
@@ -5830,8 +5830,8 @@ int dav2d_submit_frame(Dav2dContext *const c) {
     const int n_passes = c->task_thread.n_passes;
     const int cols = f->frame_hdr->tiling.t.cols;
     const int rows = f->frame_hdr->tiling.t.rows;
-    atomic_store(&f->task_thread.task_counter,
-                 cols * rows * n_passes + f->sb64h + f->sbh * (n_passes > 1));
+    f->task_thread.task_counter =
+        cols * rows * n_passes + f->sb64h + f->sbh * (n_passes > 1);
 
     // ref_mvs
     if (IS_INTER_OR_SWITCH(f->frame_hdr) || f->frame_hdr->allow_intrabc) {
