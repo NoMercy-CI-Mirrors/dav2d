@@ -460,6 +460,18 @@ static inline int get_frame_progress(const Dav2dContext *const c,
     return ((idx << 5) | prog) - 1;
 }
 
+static inline void finish_frame(Dav2dFrameContext *const f, const int res) {
+    dav2d_decode_frame_exit(f, res);
+    f->n_tile_data = 0;
+    pthread_cond_signal(&f->task_thread.cond);
+}
+
+static inline void complete_task(Dav2dFrameContext *const f) {
+    if (--f->task_thread.task_counter || !f->task_thread.done[0] || !f->task_thread.done[1])
+        return;
+    finish_frame(f, atomic_load(f->cur.error));
+}
+
 static inline void abort_frame(Dav2dFrameContext *const f, const int error) {
     dav2d_thread_picture_set_error(&f->cur, error);
     f->task_thread.task_counter = 0;
@@ -468,9 +480,7 @@ static inline void abort_frame(Dav2dFrameContext *const f, const int error) {
     atomic_store(&f->cur.progress[0], FRAME_ERROR);
     atomic_store(&f->cur.progress[1], FRAME_ERROR);
     atomic_store(&f->cur.progress[2], FRAME_ERROR);
-    dav2d_decode_frame_exit(f, error);
-    f->n_tile_data = 0;
-    pthread_cond_signal(&f->task_thread.cond);
+    finish_frame(f, error);
 }
 
 static inline void delayed_fg_task(const Dav2dContext *const c,
@@ -833,15 +843,7 @@ void *dav2d_worker_task(void *data) {
                 pthread_mutex_lock(&ttd->lock);
                 atomic_store(&ts->progress[pass], progress);
                 reset_task_cur(c, ttd, t->frame_idx);
-                if (--f->task_thread.task_counter == 0 &&
-                    f->task_thread.done[0] &&
-                    (n_passes == 1 || f->task_thread.done[1]))
-                {
-                    error = atomic_load(f->cur.error);
-                    dav2d_decode_frame_exit(f, error);
-                    f->n_tile_data = 0;
-                    pthread_cond_signal(&f->task_thread.cond);
-                }
+                complete_task(f);
                 assert(f->task_thread.task_counter >= 0);
             }
             continue;
@@ -901,7 +903,6 @@ void *dav2d_worker_task(void *data) {
         default: abort();
         }
         // if task completed [typically LR], signal picture progress as per below
-        const int n_passes = c->task_thread.n_passes;
         const int sb64h = f->sb64h;
         if (t->type == DAV2D_TASK_TYPE_ENTROPY_PROGRESS) {
             error = atomic_load(f->cur.error);
@@ -915,17 +916,7 @@ void *dav2d_worker_task(void *data) {
             pthread_mutex_lock(&ttd->lock);
             if (by64 + sb64sz >= sb64h)
                 f->task_thread.done[1] = 1;
-            const int num_tasks = --f->task_thread.task_counter;
-            if (by64 + sb64sz < sb64h && num_tasks) {
-                reset_task_cur(c, ttd, t->frame_idx);
-                continue;
-            }
-            if (!num_tasks && f->task_thread.done[0] && f->task_thread.done[1]) {
-                error = atomic_load(f->cur.error);
-                dav2d_decode_frame_exit(f, error);
-                f->n_tile_data = 0;
-                pthread_cond_signal(&f->task_thread.cond);
-            }
+            complete_task(f);
             reset_task_cur(c, ttd, t->frame_idx);
             continue;
         }
@@ -940,19 +931,7 @@ void *dav2d_worker_task(void *data) {
             atomic_store(&f->cur.progress[2], error ? FRAME_ERROR : y);
         if (by64 + 1 == sb64h)
             f->task_thread.done[0] = 1;
-        const int num_tasks = --f->task_thread.task_counter;
-        if (by64 + 1 < sb64h && num_tasks) {
-            reset_task_cur(c, ttd, t->frame_idx);
-            continue;
-        }
-        if (!num_tasks && f->task_thread.done[0] &&
-            (n_passes == 1 || f->task_thread.done[1]))
-        {
-            error = atomic_load(f->cur.error);
-            dav2d_decode_frame_exit(f, error);
-            f->n_tile_data = 0;
-            pthread_cond_signal(&f->task_thread.cond);
-        }
+        complete_task(f);
         reset_task_cur(c, ttd, t->frame_idx);
     }
     pthread_mutex_unlock(&ttd->lock);
