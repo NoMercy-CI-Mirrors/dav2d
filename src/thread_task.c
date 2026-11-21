@@ -314,7 +314,7 @@ int dav2d_task_create_tile_sbrow(Dav2dFrameContext *const f) {
         }
     }
 
-    atomic_store(&f->task_thread.init_done, 1);
+    atomic_store_explicit(&f->task_thread.init_done, 1, memory_order_relaxed);
     add_pending(f, f->task_thread.tile_tasks[0], prev_t);
 
     return 0;
@@ -323,7 +323,7 @@ int dav2d_task_create_tile_sbrow(Dav2dFrameContext *const f) {
 void dav2d_task_frame_init(Dav2dFrameContext *const f) {
     const Dav2dContext *const c = f->c;
 
-    atomic_store(&f->task_thread.init_done, 0);
+    atomic_store_explicit(&f->task_thread.init_done, 0, memory_order_relaxed);
     f->task_thread.task_cur_prev = NULL;
     // schedule init task, which will schedule the remaining tasks
     Dav2dTask *const t = &f->task_thread.init_task;
@@ -459,7 +459,7 @@ static inline Dav2dTask *find_init_task(const Dav2dContext *const c,
     const unsigned first = atomic_load(&ttd->first);
     for (unsigned i = 0; i < c->n_fc; i++) {
         Dav2dFrameContext *const f = &c->fc[(first + i) % c->n_fc];
-        if (atomic_load(&f->task_thread.init_done)) continue;
+        if (atomic_load_explicit(&f->task_thread.init_done, memory_order_relaxed)) continue;
         Dav2dTask *const t = f->task_thread.task_head;
         if (!t) continue;
         if (t->type == DAV2D_TASK_TYPE_INIT) {
