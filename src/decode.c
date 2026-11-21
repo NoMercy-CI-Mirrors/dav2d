@@ -5601,13 +5601,15 @@ int dav2d_submit_frame(Dav2dContext *const c) {
             pthread_cond_wait(&f->task_thread.cond,
                               &c->task_thread.lock);
         if (f->frame_thread.scheduled) {
-            unsigned first = atomic_load(&c->task_thread.first);
+            unsigned first = atomic_load_explicit(&c->task_thread.first, memory_order_relaxed);
             if (first + 1U < c->n_fc)
-                atomic_fetch_add(&c->task_thread.first, 1U);
+                atomic_fetch_add_explicit(&c->task_thread.first, 1U, memory_order_relaxed);
             else
-                    atomic_store(&c->task_thread.first, 0);
-            atomic_compare_exchange_strong(&c->task_thread.reset_task_cur,
-                                           &first, UINT_MAX);
+                atomic_store_explicit(&c->task_thread.first, 0, memory_order_relaxed);
+            atomic_compare_exchange_strong_explicit(&c->task_thread.reset_task_cur,
+                                                    &first, UINT_MAX,
+                                                    memory_order_relaxed,
+                                                    memory_order_relaxed);
             if (c->task_thread.cur && c->task_thread.cur < c->n_fc)
                 c->task_thread.cur--;
         }
