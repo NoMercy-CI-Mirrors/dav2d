@@ -884,14 +884,9 @@ void *dav2d_worker_task(void *data) {
             }
             // fall-through
         case DAV2D_TASK_TYPE_CDEF:
-            if (f->lf.cdef_planes) {
-                if (!atomic_load(f->cur.error)) {
-                    const int res = f->bd_fn.filter_slice_cdef(tc, by64);
-                    if (res) dav2d_thread_picture_set_error(&f->cur, res);
-                }
-                reset_task_cur_async(ttd, t->frame_idx, c->n_fc);
-                if (!atomic_fetch_or(&ttd->cond_signaled, 1))
-                    pthread_cond_signal(&ttd->cond);
+            if (f->lf.cdef_planes && !atomic_load(f->cur.error)) {
+                const int res = f->bd_fn.filter_slice_cdef(tc, by64);
+                if (res) dav2d_thread_picture_set_error(&f->cur, res);
             }
             // fall-through
         case DAV2D_TASK_TYPE_LOOP_RESTORATION:
