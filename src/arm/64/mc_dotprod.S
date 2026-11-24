@@ -455,6 +455,9 @@ L(\type\()_8tap_v_\isa):
 .ifc \type, put
         cmp             \w, #2
         b.eq            20f
+.else
+        cmp             \h,  #4
+        b.le            44f
 .endif
         ldr             s16, [\src]
         ldr             s17, [\src, \s_strd]
@@ -573,6 +576,80 @@ L(\type\()_8tap_v_\isa):
         str             w9, [\dst, \d_strd]
 .endif
         ret
+
+.ifc \type, prep
+        .align JUMP_ALIGN
+44:
+        add             \src, \src, \s_strd, lsl #1
+
+        ldr             s16, [\src]
+        ldr             s18, [\src, \s_strd]
+        add             \src, \src, \s_strd, lsl #1
+        zip1            v16.8b,  v16.8b,  v18.8b
+
+        ldr             s20, [\src]
+        ldr             s22, [\src, \s_strd]
+        add             \src, \src, \s_strd, lsl #1
+        zip1            v20.8b,  v20.8b,  v22.8b
+
+        ldr             s17, [\src]
+        zip1            v16.8h,  v16.8h,  v20.8h
+        ldr             s19, [\src, \s_strd]
+        add             \src, \src, \s_strd, lsl #1
+
+    .ifc \isa, neon_dotprod
+        sub             v16.16b, v16.16b, v5.16b
+    .endif
+        ext             v7.8b,   v7.8b,   v7.8b,   #2
+
+    .ifc \isa, neon_i8mm
+        movi            v0.4s,   #0
+        movi            v1.4s,   #0
+    .else   // neon_dotprod
+        sub             v17.8b,  v17.8b,  v5.8b
+        sub             v19.8b,  v19.8b,  v5.8b
+        mov             v0.16b,  v4.16b
+        mov             v1.16b,  v4.16b
+    .endif
+        tbl             v18.16b, {v16.16b, v17.16b}, v28.16b
+        \dot            v0.4s,   v16.16b, v7.4b[0]
+        ldr             s21, [\src]
+        tbl             v20.16b, {v18.16b, v19.16b}, v28.16b
+        \dot            v1.4s,   v18.16b, v7.4b[0]
+
+    .ifc \isa, neon_i8mm
+        movi            v2.4s,   #0
+        movi            v3.4s,   #0
+    .else   // neon_dotprod
+        sub             v21.8b,  v21.8b,  v5.8b
+        mov             v2.16b,  v4.16b
+        mov             v3.16b,  v4.16b
+    .endif
+        tbl             v21.16b, {v20.16b, v21.16b}, v28.16b
+        \dot            v2.4s,   v20.16b, v7.4b[0]
+        \dot            v3.4s,   v21.16b, v7.4b[0]
+
+    .ifc \isa, neon_i8mm
+        rshrn           v0.4h,   v0.4s,   #2
+        rshrn           v1.4h,   v1.4s,   #2
+    .else   // neon_dotprod
+        shrn            v0.4h,   v0.4s,   #2
+        shrn            v1.4h,   v1.4s,   #2
+    .endif
+        str             d0,  [\dst]
+        str             d1,  [\dst, \d_strd]
+        add             \dst, \dst, \d_strd, lsl #1
+    .ifc \isa, neon_i8mm
+        rshrn           v2.4h,   v2.4s,   #2
+        rshrn           v3.4h,   v3.4s,   #2
+    .else   // neon_dotprod
+        shrn            v2.4h,   v2.4s,   #2
+        shrn            v3.4h,   v3.4s,   #2
+    .endif
+        str             d2,  [\dst]
+        str             d3,  [\dst, \d_strd]
+        ret
+.endif  // prep
 
 .ifc \type, put
         .align JUMP_ALIGN
