@@ -772,9 +772,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
     // low bit: parity bit
     unsigned ph_state = ph_enabled ? 2 : 0;
 
-    if (f->seq_hdr->fsc && (!intra || b->fsc) &&
-        txtp == IDTX && !chroma)
-    {
+    if (f->seq_hdr->fsc && (!intra || b->fsc) && txtp == IDTX && !chroma) {
         assert(!stx_type);
         txtp = IDTX_INV;
         int8_t *const levels = t->scratch.levels;
@@ -795,7 +793,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
         const unsigned mask = (4 << slh) - 1;
         int rc = scan[bob];
         int x = rc >> shift, y = rc & mask;
-        cf[rc] = levels[(1 + x) * stride + (y + 1)] = tok;
+        levels[(1 + x) * stride + (y + 1)] = tok;
         DEBUG_CF_printf("%*sPost-bob_tok[pos=%d,ctx=%d|%d|%d,plane=%s,%d]: r=%d\n",
                         depth, "", bob, sz_ctx, ctx, tok < 3 ? -1 : 0,
                         chroma ? "uv" : "y", tok, ts->msac.rng);
@@ -812,7 +810,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
             if (tok == 3) {
                 tok += dav2d_msac_decode_symbol_adapt4(&ts->msac, hi_cdf[hr_ctx], 3);
             }
-            cf[rc] = *level = tok;
+            *level = tok;
             DEBUG_CF_printf("%*sPost-tok[pos=%d,ctx=%d|%d|%d,plane=%s,%d]: r=%d\n",
                             depth, "", i, sz_ctx, ctx, tok < 3 ? -1 : hr_ctx,
                             chroma ? "uv" : "y", tok, ts->msac.rng);
@@ -823,13 +821,17 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
         // FSC blocks are encoded as IDTX, so dequant unconditionally never uses QMs
         const unsigned dq = dq_tbl[1];
         dq_shift -= tcq_enabled;
+        // lossless coefficients are stored untransposed
+        const unsigned cf_shx = lossless ? 0 : shift;
+        const unsigned cf_shy = lossless ? slw + 2 : 0;
         for (int i = bob; i <= sz; i++) {
             rc = scan[i];
-            int tok = cf[rc];
-            if (!tok) continue;
             x = rc >> shift;
+            // (1 + x) * stride + (1 + y), since stride == mask + 2
+            int8_t *const level = &levels[stride + 1 + rc + x];
+            int tok = *level;
+            if (!tok) continue;
             y = rc & mask;
-            int8_t *const level = &levels[(1 + x) * stride + (1 + y)];
             ctx = get_sign_ctx_idtx(level, stride);
             int sign = dav2d_msac_decode_bool_adapt(&ts->msac, sign_cdf[ctx]);
             if (!i)
@@ -854,14 +856,17 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                 val = (tok * dq + 4) >> dq_shift;
             }
             cul_level += tok;
-            cf[rc] = apply_sign_bool(val, sign);
+            cf[(x << cf_shx) | (y << cf_shy)] = apply_sign_bool(val, sign);
         }
 
         goto end;
     } else if (eob) {
         int8_t *const levels = t->scratch.levels;
 
-#define DECODE_COEFS_CLASS(tx_class, xy, is_stx) \
+        // tr: store the coefficients untransposed
+#define CF_IDX(tr, rc) \
+        ((tr) ? (((rc) & mask) << (slw + 2)) | ((rc) >> shift) : (rc))
+#define DECODE_COEFS_CLASS(tx_class, xy, is_stx, tr) \
         int lim, tok; \
         uint16_t (*hi_cdf)[4]; \
         union { \
@@ -918,7 +923,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                         lim == 5 ? "lo" : "hi", chroma ? "uv" : "y", \
                         tok, ts->msac.rng); \
         tcq_state = tcq_next_state(tcq_state, tok); \
-        cf[is_stx ? (unsigned)eob : rc] = tok; \
+        cf[is_stx ? (unsigned)eob : CF_IDX(tr, rc)] = tok; \
         if (tx_class == TX_CLASS_2D) \
             level = levels + rc; \
         else \
@@ -968,7 +973,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                             chroma ? "uv" : "y", tok, ts->msac.rng); \
             tcq_state = tcq_next_state(tcq_state, tok); \
             *level = tok; \
-            cf[is_stx ? (unsigned)i : rc] = tok; \
+            cf[is_stx ? (unsigned)i : CF_IDX(tr, rc)] = tok; \
         } \
         /* dc */ \
         if (ph_state >> 18) { \
@@ -1003,7 +1008,8 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                 y = i >> shift, rc = i; \
             else /* tx_class == TX_CLASS_V */ \
                 x = i & mask, y = i >> shift, rc = (x << shift2) | y; \
-            int tok = cf[rc]; \
+            const unsigned cfi = CF_IDX(tr, rc); \
+            int tok = cf[cfi]; \
             if (!tok) { \
                 tcq_state = tcq_next_state(tcq_state, 0); \
                 continue; \
@@ -1044,7 +1050,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                 ac_val = (ac_val * ac_dq + 4) >> dq_shift; \
             } \
             cul_level += tok; \
-            cf[rc] = apply_sign_bool(ac_val, sign); \
+            cf[cfi] = apply_sign_bool(ac_val, sign); \
         } \
         break
 
@@ -1058,9 +1064,14 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
             memset(levels, 0, stride * ((4 << slw) + 2));
             const int hi_to_low_tx = chroma ? 1 : 10;
             if (stx_type) {
-                DECODE_COEFS_CLASS(TX_CLASS_2D, x + y, 1);
+                DECODE_COEFS_CLASS(TX_CLASS_2D, x + y, 1, 0);
+            } else if (lossless && txtp == IDTX) {
+                // allows the compiler to remove tcq and parity hiding code
+                assert(!ph_state && !tcq_state);
+                ph_state = tcq_state = 0;
+                DECODE_COEFS_CLASS(TX_CLASS_2D, x + y, 0, 1);
             } else {
-                DECODE_COEFS_CLASS(TX_CLASS_2D, x + y, 0);
+                DECODE_COEFS_CLASS(TX_CLASS_2D, x + y, 0, 0);
             }
         }
         case TX_CLASS_H: {
@@ -1069,7 +1080,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
             const unsigned mask = (4 << slh) - 1;
             memset(levels, 0, stride * ((4 << slh) + 2));
             const int hi_to_low_tx = (8 << slh) >> chroma;
-            DECODE_COEFS_CLASS(TX_CLASS_H, y, 0);
+            DECODE_COEFS_CLASS(TX_CLASS_H, y, 0, 0);
         }
         case TX_CLASS_V: {
             const ptrdiff_t stride = 32;
@@ -1077,9 +1088,10 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
             const unsigned mask = (4 << slw) - 1;
             memset(levels, 0, stride * ((4 << slw) + 2));
             const int hi_to_low_tx = (8 << slw) >> chroma;
-            DECODE_COEFS_CLASS(TX_CLASS_V, y, 0);
+            DECODE_COEFS_CLASS(TX_CLASS_V, y, 0, 0);
         }
 #undef DECODE_COEFS_CLASS
+#undef CF_IDX
         default: dav2d_unreachable();
         }
     } else if (chroma) { // dc-only
@@ -2828,6 +2840,7 @@ static int recon_b_luma_tx(Dav2dTaskContext *const t, DB_ONLY(const int depth)
         for (int y = 0; y < t_dim->h; y++)
             t->lf_mask->lr_noskip_mask[by4 + y][mask_idx] |= mask;
 
+        const int lossless = f->frame_hdr->segmentation.lossless[b->seg_id];
         if (stx) {
             if (BLOCK_TO_DEBUG && DEBUG_B_PIXELS) {
                 const int sz = tw >= 8 && th >= 8 ? 8 : 4;
@@ -2875,18 +2888,23 @@ static int recon_b_luma_tx(Dav2dTaskContext *const t, DB_ONLY(const int depth)
             }
         } else {
             if (BLOCK_TO_DEBUG && DEBUG_B_PIXELS) {
-                coef_dump(cf, imin(t_dim->h, 8) * 4,
-                          imin(t_dim->w, 8) * 4, 3, "dq");
+                if (lossless && (txtp & 0xe7) == IDTX)
+                    coef_dump(cf, t_dim->w * 4, t_dim->h * 4, 3, "dq");
+                else
+                    coef_dump(cf, imin(t_dim->h, 8) * 4,
+                              imin(t_dim->w, 8) * 4, 3, "dq");
             }
         }
-        if (f->frame_hdr->segmentation.lossless[b->seg_id] &&
-            b->intra && !b->intrabc && b->dpcm[0])
-        {
+        if (lossless && b->intra && !b->intrabc && b->dpcm[0]) {
             txtp += (1 + (b->y_mode == VERT_PRED)) << 8;
         } else if (f->seq_hdr->inter_ddt && !b->intra)
-            txtp += txtp & dav2d_tx_ddt_mask[tx]; // (flip)adst -> (f)ddt
-        dsp->itx.itxfm_add[tx](dst, f->cur.p.stride[0],
-                               cf, txtp, eob HIGHBD_CALL_SUFFIX);
+            txtp += txtp & dav2d_tx_ddt_mask[tx]; // (flip)adst -> (flip)ddt
+        if (lossless && (txtp & 0xe7) == IDTX)
+            dsp->itx.lossless_idtx_add(dst, f->cur.p.stride[0], cf, tw, th,
+                                       txtp >> 8 HIGHBD_CALL_SUFFIX);
+        else
+            dsp->itx.itxfm_add[tx](dst, f->cur.p.stride[0],
+                                   cf, txtp, eob HIGHBD_CALL_SUFFIX);
         if (BLOCK_TO_DEBUG && DEBUG_B_PIXELS) {
             hex_dump(dst, f->cur.p.stride[0], t_dim->w * 4, t_dim->h * 4, "recon");
         }
@@ -3760,6 +3778,7 @@ chroma: {}
     const int sdp_active = lbs == BS_INVALID;
     const int intra = b->intra && (sdp_active || !b->intrabc);
     const int skip_txfm = !sdp_active && b->skip_txfm;
+    const int lossless = f->frame_hdr->segmentation.lossless[b->seg_id];
 
     const enum IntraPredMode orig_uv_mode = b->uv_mode;
     int angle = b->uv_angle;
@@ -3795,8 +3814,7 @@ chroma: {}
         } else {
             enum TxfmType y_txtp = t->txtp_map[(t->by & 15) * 16 + (t->bx & 15)];
             const int y_txtp_coloc = lbs == cbs_stage[0] &&
-                (!f->frame_hdr->segmentation.lossless[b->seg_id] ||
-                 IS_INTER_OR_SWITCH(f->frame_hdr));
+                (!lossless || IS_INTER_OR_SWITCH(f->frame_hdr));
             uint16_t /*enum TxfmType*/ (*const txtp)[2] = t->chroma_txtp;
             int16_t (*const uv_eob)[2] = t->chroma_eob;
             uint8_t cf_ctx[2];
@@ -3923,8 +3941,7 @@ chroma: {}
                    b->filter, 0, f->bw * 4 >> ss_hor, 0, f->bh * 4 >> ss_ver);
             }
             if (b->bawp[1]) {
-                bawp(t, f->frame_hdr->segmentation.lossless[b->seg_id],
-                     1, b->mv[0], dst, f->cur.p.stride[1],
+                bawp(t, lossless, 1, b->mv[0], dst, f->cur.p.stride[1],
                      refp, b->ref.ref[0], cbw4, cbh4, cw4, ch4, pl + 1, b->bs);
             } else if (b->motion_mode == MM_INTERINTRA || b->warp_ii) {
                 iiblend(t, b, dst, stride, 1 + pl, cbw4, cbh4, t->cby, t->cbx,
@@ -4136,7 +4153,7 @@ chroma: {}
             if (!skip_txfm) {
                 const int cctx = f->seq_hdr->cctx &&
                     (f->cur.p.p.layout == DAV2D_PIXEL_LAYOUT_I420 || uv_t_dim->min < TX_32X32);
-                uint16_t /*enum TxfmType*/ (*const txtp)[2] = t->chroma_txtp;
+                uint16_t /*enum TxfmType*/ (*const uv_txtp)[2] = t->chroma_txtp;
                 int16_t (*const eob)[2] = t->chroma_eob;
                 coef *cf[2];
                 if (!(t->task_thread.pass & PASS_ENTROPY)) {
@@ -4149,14 +4166,14 @@ chroma: {}
                 // FIXME I'm not convinced the above is correct for pass==2 if we
                 // do block coding vs. reconstruction in different orders for
                 // e.g. 128x128 chroma blocks.
-                int cctx_type = cctx && eob[i][0] >= intra ? (txtp[i][0] >> 8) : 0;
+                int cctx_type = cctx && eob[i][0] >= intra ? (uv_txtp[i][0] >> 8) : 0;
                 if (cctx_type) {
                     dsp->itx.cctx(&cf[0][i * 16], &cf[1][i * 16],
                                   dav2d_cctx_angle[cctx_type - 1],
                                   umin(ctw, 32) * umin(cth, 32) HIGHBD_CALL_SUFFIX);
                     const int gt = eob[i][1] > eob[i][0];
                     eob[i][!gt] = eob[i][gt];
-                    txtp[i][1] = txtp[i][0] &= 0xff;
+                    uv_txtp[i][1] = uv_txtp[i][0] &= 0xff;
                 }
                 // inverse transform
                 for (int pl = 0; pl < 2; pl++) {
@@ -4168,14 +4185,18 @@ chroma: {}
                         }
                         pixel *const dst = ((pixel *) f->cur.p.data[1 + pl]) +
                             4 * ((ssby + y) * PXSTRIDE(stride) + ssbx + x);
-                        if (f->frame_hdr->segmentation.lossless[b->seg_id] &&
-                            b->intra && (sdp_active || !b->intrabc) && b->dpcm[1])
-                        {
-                            txtp[i][pl] += (1 + (b->uv_mode == VERT_PRED)) << 8;
-                        } else if (f->seq_hdr->inter_ddt && !b->intra) // (flip)adst -> (f)ddt
-                            txtp[i][pl] += txtp[i][pl] & dav2d_tx_ddt_mask[uvtx];
-                        dsp->itx.itxfm_add[uvtx](dst, stride, &cf[pl][i * 16], txtp[i][pl], eob[i][pl]
-                                                 HIGHBD_CALL_SUFFIX);
+                        coef *const c = &cf[pl][i * 16];
+                        enum TxfmType txtp = uv_txtp[i][pl];
+                        if (lossless && intra && b->dpcm[1])
+                            txtp += (1 + (b->uv_mode == VERT_PRED)) << 8;
+                        else if (f->seq_hdr->inter_ddt && !b->intra) // (flip)adst -> (flip)ddt
+                            txtp += txtp & dav2d_tx_ddt_mask[uvtx];
+                        if (lossless && (txtp & 0xe7) == IDTX)
+                            dsp->itx.lossless_idtx_add(dst, stride, c, ctw, cth, txtp >> 8
+                                                       HIGHBD_CALL_SUFFIX);
+                        else
+                            dsp->itx.itxfm_add[uvtx](dst, stride, c, txtp, eob[i][pl]
+                                                     HIGHBD_CALL_SUFFIX);
                     }
                 }
             }

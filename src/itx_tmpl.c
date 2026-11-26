@@ -61,11 +61,9 @@ static void cctx_c(coef *const u, coef *const v, const int16_t angle[3],
 static void residual_add(pixel *dst, const ptrdiff_t stride,
                          const int32_t *c, const int w, const int h,
                          const int rnd, const int shift,
-                         const enum TxfmType txtp HIGHBD_DECL_SUFFIX)
+                         const int dpcm HIGHBD_DECL_SUFFIX)
 {
-    const int dpcm_flag = txtp >> 8;
-    assert(!dpcm_flag || (txtp & 0xe7) == IDTX || (txtp & 0xe7) == WHT_WHT);
-    switch (dpcm_flag) {
+    switch (dpcm) {
     default: dav2d_unreachable();
     case 0:
         for (int y = 0; y < h; y++, dst += PXSTRIDE(stride))
@@ -105,7 +103,25 @@ static void inv_txfm_add_wht_wht_4x4_c(pixel *dst, const ptrdiff_t stride,
     for (int x = 0; x < 4; x++)
         dav2d_inv_wht4_1d_c(&tmp[x], 4);
 
-    residual_add(dst, stride, tmp, 4, 4, 0, 0, txtp HIGHBD_TAIL_SUFFIX);
+    residual_add(dst, stride, tmp, 4, 4, 0, 0, txtp >> 8 HIGHBD_TAIL_SUFFIX);
+}
+
+static void lossless_idtx_add_c(pixel *dst, const ptrdiff_t stride,
+                                coef *const coeff, const int w, const int h,
+                                const int dpcm HIGHBD_DECL_SUFFIX)
+{
+    assert(!(w & (w - 1)) && w >= 4 && w <= 32);
+    assert(!(h & (h - 1)) && h >= 4 && h <= 32);
+    const int shift = 3 - (w * h > 256);
+#if BITDEPTH == 8
+    int32_t tmp[32 * 32];
+    for (int i = 0; i < w * h; i++)
+        tmp[i] = coeff[i];
+    residual_add(dst, stride, tmp, w, h, 0, shift, dpcm HIGHBD_TAIL_SUFFIX);
+#else
+    residual_add(dst, stride, coeff, w, h, 0, shift, dpcm HIGHBD_TAIL_SUFFIX);
+#endif
+    memset(coeff, 0, sizeof(*coeff) * w * h);
 }
 
 static NOINLINE void
@@ -236,7 +252,7 @@ inv_txfm_add_c(pixel *dst, const ptrdiff_t stride, coef *const coeff,
             }
         }
     } else {
-        residual_add(dst, stride, c, w, h, rnd, shift, txtp HIGHBD_TAIL_SUFFIX);
+        residual_add(dst, stride, c, w, h, rnd, shift, txtp >> 8 HIGHBD_TAIL_SUFFIX);
     }
 }
 
@@ -289,6 +305,7 @@ COLD void bitfn(dav2d_itx_dsp_init)(Dav2dInvTxfmDSPContext *const c) {
     c->itxfm_add[pfx##TX_##w##X##h] = inv_txfm_add_##w##x##h##_c
 
     c->cctx = cctx_c;
+    c->lossless_idtx_add = lossless_idtx_add_c;
     assign_itx( 4,  4, );
     assign_itx( 4,  8, R);
     assign_itx( 4, 16, R);

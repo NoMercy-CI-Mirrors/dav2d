@@ -39,10 +39,17 @@ void (name)(coef *u, coef *v, const int16_t angle[3], \
             size_t sz HIGHBD_DECL_SUFFIX)
 typedef decl_cctx_fn(*cctx_fn);
 
+// coefficients are stored transposed
 #define decl_itxfm_fn(name) \
 void (name)(pixel *dst, ptrdiff_t dst_stride, coef *coeff, \
             enum TxfmType txtp, int eob HIGHBD_DECL_SUFFIX)
 typedef decl_itxfm_fn(*itxfm_fn);
+
+// coefficients are stored in regular order
+#define decl_lossless_idtx_fn(name) \
+void (name)(pixel *dst, ptrdiff_t dst_stride, coef *coeff, \
+            int w, int h, int dpcm HIGHBD_DECL_SUFFIX)
+typedef decl_lossless_idtx_fn(*lossless_idtx_fn);
 
 #define decl_itx_w_fns(w, ext) \
 decl_itxfm_fn(BF(dav2d_inv_txfm_add_##w##x4,  ext)); \
@@ -61,6 +68,7 @@ decl_itx_w_fns(64, ext)
 typedef struct Dav2dInvTxfmDSPContext {
     cctx_fn cctx;
     itxfm_fn itxfm_add[N_RECT_TX_SIZES];
+    lossless_idtx_fn lossless_idtx_add;
 } Dav2dInvTxfmDSPContext;
 
 bitfn_decls(void dav2d_itx_dsp_init, Dav2dInvTxfmDSPContext *c);

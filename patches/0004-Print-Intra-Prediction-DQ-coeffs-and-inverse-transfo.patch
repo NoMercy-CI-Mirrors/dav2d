@@ -9,12 +9,12 @@ Subject: [PATCH 4/5] Print Intra Prediction, DQ coeffs and inverse transform
  av2/common/reconintra.c   | 189 ++++++++++++++++++++++++++++++++++++--
  av2/common/reconintra.h   |   3 +-
  av2/common/tip.c          |  22 +++
- av2/decoder/decodeframe.c |  48 ++++++++-
+ av2/decoder/decodeframe.c |  52 +++++++++-
  av2/encoder/encodemb.c    |  10 +-
  av2/encoder/tpl_model.c   |   2 +-
  av2/encoder/tx_search.c   |   8 +-
  avm/debug.h               |  49 ++++++++++
- 10 files changed, 333 insertions(+), 24 deletions(-)
+ 10 files changed, 337 insertions(+), 24 deletions(-)
 
 diff --git a/av2/common/idct.c b/av2/common/idct.c
 index 9af694416..699c7c3b2 100644
@@ -456,7 +456,7 @@ diff --git a/av2/decoder/decodeframe.c b/av2/decoder/decodeframe.c
 index f37b10870..d8aa59120 100644
 --- a/av2/decoder/decodeframe.c
 +++ b/av2/decoder/decodeframe.c
-@@ -209,11 +209,25 @@ static AVM_INLINE void inverse_transform_block(DecoderCodingBlock *dcb,
+@@ -209,11 +209,29 @@ static AVM_INLINE void inverse_transform_block(DecoderCodingBlock *dcb,
      scan_line = AVMMAX(eob_data_c1->max_scan_line, eob_data_c2->max_scan_line);
      eob = AVMMAX(eob_data_c1->eob, eob_data_c2->eob);
    }
@@ -466,8 +466,12 @@ index f37b10870..d8aa59120 100644
 +  const int mi_col = dcb->xd.mi_col;
 +  const int print = BLOCK_TO_DEBUG && DEBUG_B_PIXELS && eob > 0;
 +  if (print && (0 || plane == AVM_PLANE_Y) && !(tx_type >> 4)) {
-+    coef_dump_transpose(dqcoeff, AVMMIN(tx_size_wide[tx_size], 32),
-+                        AVMMIN(tx_size_high[tx_size], 32), 3, "dq");
++    // dav2d stores lossless IDTX coefficients untransposed
++    if (dcb->xd.lossless[dcb->xd.mi[0]->segment_id] && tx_type == IDTX)
++      coef_dump(dqcoeff, tx_size_wide[tx_size], tx_size_high[tx_size], 3, "dq");
++    else
++      coef_dump_transpose(dqcoeff, AVMMIN(tx_size_wide[tx_size], 32),
++                          AVMMIN(tx_size_high[tx_size], 32), 3, "dq");
 +  }
 +#endif
 +  av2_inverse_transform_block(DB_ONLY(print && (0 || plane == AVM_PLANE_Y))
@@ -483,7 +487,7 @@ index f37b10870..d8aa59120 100644
    const int width = tx_size_wide[tx_size] <= 32 ? tx_size_wide[tx_size] : 32;
    const int height = tx_size_high[tx_size] <= 32 ? tx_size_high[tx_size] : 32;
    const int sbSize = (width >= 8 && height >= 8) ? 8 : 4;
-@@ -366,6 +380,15 @@ static AVM_INLINE void predict_and_reconstruct_intra_block(DB_ONLY(const int dep
+@@ -366,6 +384,15 @@ static AVM_INLINE void predict_and_reconstruct_intra_block(DB_ONLY(const int dep
                                pd->dst.stride, reduced_tx_set_used);
      }
    }
@@ -499,7 +503,7 @@ index f37b10870..d8aa59120 100644
  
  #if CONFIG_MISMATCH_DEBUG
    {
-@@ -938,6 +961,29 @@ static AVM_INLINE void predict_inter_block(AV2_COMMON *const cm,
+@@ -938,6 +965,29 @@ static AVM_INLINE void predict_inter_block(AV2_COMMON *const cm,
      }
    }
  #endif  // CONFIG_INSPECTION
