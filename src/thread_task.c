@@ -419,6 +419,19 @@ static inline int get_frame_progress(const Dav2dContext *const c,
     return ((idx << 5) | prog) - 1;
 }
 
+static inline int get_cdf_progress(const CdfThreadContext *const cdf) {
+    return cdf->progress ? atomic_load_explicit(cdf->progress, memory_order_acquire) : 1;
+}
+
+// Returns 1 if the input CDFs of a frame are available, 0 if they aren't yet,
+// or TILE_ERROR if they depend on a frame that failed to decode.
+static inline int get_in_cdf_progress(const Dav2dFrameContext *const f) {
+    if (!f->use_pri_sec_cdf)
+        return get_cdf_progress(&f->in_cdf);
+    const int p = get_cdf_progress(&f->src_cdf[0]);
+    return p == 1 ? get_cdf_progress(&f->src_cdf[1]) : p;
+}
+
 // Returns the first executable init task, if any.
 static inline Dav2dTask *find_init_task(const Dav2dContext *const c,
                                         struct TaskThreadData *const ttd,
@@ -435,17 +448,7 @@ static inline Dav2dTask *find_init_task(const Dav2dContext *const c,
             return t;
         }
         assert(t->type == DAV2D_TASK_TYPE_INIT_CDF);
-        int p1;
-        if (!f->use_pri_sec_cdf) {
-            p1 = f->in_cdf.progress ?
-                 atomic_load_explicit(f->in_cdf.progress, memory_order_acquire) : 1;
-        } else {
-            p1 = f->src_cdf[0].progress ?
-                 atomic_load_explicit(f->src_cdf[0].progress, memory_order_acquire) : 1;
-            if (p1 == 1)
-                p1 = f->src_cdf[1].progress ?
-                     atomic_load_explicit(f->src_cdf[1].progress, memory_order_acquire) : 1;
-        }
+        const int p1 = get_in_cdf_progress(f);
         if (p1) {
             if (p1 == TILE_ERROR)
                 dav2d_thread_picture_set_error(&f->cur, DAV2D_ERR(EINVAL));
@@ -774,18 +777,7 @@ void *dav2d_worker_task(void *data) {
         case DAV2D_TASK_TYPE_INIT: {
             assert(c->n_fc > 1);
             int res = dav2d_decode_frame_init(f);
-            int p1;
-            if (!f->use_pri_sec_cdf) {
-                p1 = f->in_cdf.progress ?
-                     atomic_load_explicit(f->in_cdf.progress, memory_order_acquire) : 1;
-            } else {
-                p1 = f->src_cdf[0].progress ?
-                     atomic_load_explicit(f->src_cdf[0].progress, memory_order_acquire) : 1;
-                if (p1 == 1)
-                    p1 = f->src_cdf[1].progress ?
-                         atomic_load_explicit(f->src_cdf[1].progress,
-                                              memory_order_acquire) : 1;
-            }
+            const int p1 = get_in_cdf_progress(f);
             if (res || p1 == TILE_ERROR) {
                 pthread_mutex_lock(&ttd->lock);
                 abort_frame(f, res ? res : DAV2D_ERR(EINVAL));
