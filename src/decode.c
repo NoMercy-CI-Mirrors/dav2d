@@ -5362,8 +5362,8 @@ void dav2d_decode_frame_update_cdf(Dav2dFrameContext *const f) {
     const int n_tiles = f->frame_hdr->tiling.t.cols *
                         f->frame_hdr->tiling.t.rows;
     if (n_tiles > 1 && f->seq_hdr->avg_cdf_type) {
-        const int shift = imin(ulog2(n_tiles), 3);
-        const int n_tiles_sh = 1 << shift;
+        const int n_tiles_sh = dav2d_num_avg_cdf_tiles(f->frame_hdr);
+        const int shift = ulog2(n_tiles_sh);
         assert(n_tiles_sh <= n_tiles);
         dav2d_cdf_shift(f->out_cdf.data.cdf, &f->ts[0].cdf, shift);
         for (int n = 1; n < n_tiles_sh; n++) {
@@ -5424,8 +5424,7 @@ int dav2d_decode_frame_init_cdf(Dav2dFrameContext *const f) {
     if (f->frame_hdr->disable_cdf_update)
         dav2d_decode_frame_update_cdf(f);
     atomic_store_explicit(&f->task_thread.entropy_task_counter,
-                          f->frame_hdr->tiling.t.cols * f->frame_hdr->tiling.t.rows,
-                          memory_order_relaxed);
+                          dav2d_num_avg_cdf_tiles(f->frame_hdr), memory_order_relaxed);
 
     return 0;
 }
@@ -5452,8 +5451,7 @@ void dav2d_decode_tip_frame_init(Dav2dFrameContext *const f) {
         }
     }
     atomic_store_explicit(&f->task_thread.entropy_task_counter,
-                          f->frame_hdr->tiling.t.cols * f->frame_hdr->tiling.t.rows,
-                          memory_order_relaxed);
+                          dav2d_num_avg_cdf_tiles(f->frame_hdr), memory_order_relaxed);
 }
 
 int dav2d_decode_frame_main(Dav2dFrameContext *const f) {

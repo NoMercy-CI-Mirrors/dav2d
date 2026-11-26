@@ -52,4 +52,9 @@ void dav2d_decode_frame_exit(Dav2dFrameContext *f, int retval);
 int dav2d_decode_frame(Dav2dFrameContext *f);
 int dav2d_decode_tile_sbrow(Dav2dTaskContext *t);
 
+// The number of tiles whose CDFs are averaged when avg_cdf_type is set.
+static inline int dav2d_num_avg_cdf_tiles(const Dav2dFrameHeader *const hdr) {
+    return 1 << umin(ulog2(hdr->tiling.t.cols * hdr->tiling.t.rows), 3);
+}
+
 #endif /* DAV2D_SRC_THREAD_TASK_H */

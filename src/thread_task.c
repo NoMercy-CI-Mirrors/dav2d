@@ -862,6 +862,7 @@ void *dav2d_worker_task(void *data) {
                 if (!f->frame_hdr->disable_cdf_update &&
                     tc->task_thread.pass & PASS_ENTROPY &&
                     (f->seq_hdr->avg_cdf_type ?
+                     tile_idx < dav2d_num_avg_cdf_tiles(f->frame_hdr) &&
                      atomic_fetch_sub_explicit(&f->task_thread.entropy_task_counter, 1,
                                                memory_order_acq_rel) == 1 :
                      f->frame_hdr->tiling.update == tile_idx))
