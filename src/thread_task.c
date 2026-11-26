@@ -360,6 +360,7 @@ static inline int check_tile(Dav2dTask *const t, Dav2dFrameContext *const f) {
         !(t->type == DAV2D_TASK_TYPE_TILE_ENTROPY && !f->entropyref_mask) &&
         !(t->type == DAV2D_TASK_TYPE_TILE_MV_RESOLUTION && !f->rf.mfmv_mask))
     {
+        assert(n_passes == 3);
         // check reference state
         const Dav2dThreadPicture *p = &f->cur;
         const int sbsz = f->frame_hdr->sbsz, sb64sz = 1 << sbsz;
@@ -385,14 +386,11 @@ static inline int check_tile(Dav2dTask *const t, Dav2dFrameContext *const f) {
                               lowest_px[n][0] + 8;
                 const int uv = lowest_px[n][1] == INT_MIN ? INT_MIN :
                                lowest_px[n][1] * (1 << ss_ver) + 8;
-                int max = imax(y, uv);
-                if (n_passes == 2 && f->rf.mfmv_mask & (1 << n))
-                    max = imax(max, p_b);
+                const int max = imax(y, uv);
                 if (max == INT_MIN) continue;
                 lowest = iclip(max, 1, f->refp[n].p.p.h);
             }
-            const int p_idx = pass * (1 + (n_passes == 2));
-            const unsigned p3 = atomic_load_explicit(&f->refp[n].progress[p_idx],
+            const unsigned p3 = atomic_load_explicit(&f->refp[n].progress[pass],
                                                      memory_order_acquire);
             if (p3 < lowest) return 1;
             if (p3 == FRAME_ERROR)
