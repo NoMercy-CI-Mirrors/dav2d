@@ -326,6 +326,78 @@ static void check_cctx(const Dav2dInvTxfmDSPContext *const c) {
     report("cctx");
 }
 
+static void check_lossless_idtx_add(const Dav2dInvTxfmDSPContext *const c) {
+    ALIGN_STK_64(coef, coeff, 2, [32 * 32]);
+    PIXEL_RECT(c_dst, 32, 32);
+    PIXEL_RECT(a_dst, 32, 32);
+    pixel *const u_dst = a_dst + 4;
+
+    declare_func(void, pixel *dst, ptrdiff_t dst_stride, coef *coeff,
+                 int w, int h, int dpcm HIGHBD_DECL_SUFFIX);
+
+#if BITDEPTH == 16
+    const int bpc = (rnd() & 1) ? 10 : 12;
+#else
+    const int bpc = 8;
+#endif
+    const int coef_bits = bpc + 8;
+    const int coef_max = (1 << (coef_bits - 1)) - 1;
+    const int bitdepth_max = (1 << bpc) - 1;
+
+    for (int w = 4; w <= 32; w <<= 1)
+        for (int dpcm = 0; dpcm < 3; dpcm++) {
+            if (check_func(c->lossless_idtx_add, "lossless_idtx_add_w%d%s_%dbpc",
+                           w, dpcm_names[dpcm], BITDEPTH))
+            {
+                for (int h = 4; h <= 32; h <<= 1) {
+                    for (int y = 0; y < h; y++)
+                        for (int x = 0, v; x < w; x++) {
+                            if (dpcm == 1 && !y) {
+                                // extreme values that cancel out
+                                v = (x < w / 2) ? coef_max : ~coef_max;
+                            } else if (dpcm == 2 && !x) {
+                                v = (y < h / 2) ? coef_max : ~coef_max;
+                            } else {
+                                const int bits = rnd() % coef_bits;
+                                v = (rnd() & ((2 << bits) - 1)) - (1 << bits);
+                            }
+                            coeff[0][y * w + x] = v;
+                        }
+                    for (int i = w * h; i < 32 * 32; i++)
+                        coeff[0][i] = rnd();
+                    memcpy(coeff[1], coeff[0], sizeof(*coeff));
+
+                    CLEAR_PIXEL_RECT(c_dst);
+                    CLEAR_PIXEL_RECT(a_dst);
+
+                    for (int y = 0; y < h; y++)
+                        for (int x = 0; x < w; x++)
+                            c_dst[y*PXSTRIDE(c_dst_stride) + x] =
+                            u_dst[y*PXSTRIDE(a_dst_stride) + x] = rnd() & bitdepth_max;
+
+                    call_ref(c_dst, c_dst_stride, coeff[0],
+                             w, h, dpcm HIGHBD_TAIL_SUFFIX);
+                    call_new(u_dst, a_dst_stride, coeff[1],
+                             w, h, dpcm HIGHBD_TAIL_SUFFIX);
+
+                    if (checkasm_check_pixel_padded(c_dst, c_dst_stride,
+                                                    u_dst, a_dst_stride,
+                                                    w, h, "dst"))
+                        break;
+                    if (memcmp(coeff[0], coeff[1], sizeof(*coeff))) {
+                        fail();
+                        break;
+                    }
+                    if (w == h)
+                        bench_new(alternate(c_dst, a_dst), a_dst_stride,
+                                  alternate(coeff[0], coeff[1]), w, h,
+                                  dpcm HIGHBD_TAIL_SUFFIX);
+                }
+            }
+        }
+    report("lossless_idtx_add");
+}
+
 void bitfn(checkasm_check_itx)(void) {
     static const uint8_t txfm_size_order[N_RECT_TX_SIZES] = {
         // tx4
@@ -354,4 +426,5 @@ void bitfn(checkasm_check_itx)(void) {
     assert(txfm == &txfm_size_order[N_RECT_TX_SIZES]);
 
     check_cctx(&c);
+    check_lossless_idtx_add(&c);
 }
