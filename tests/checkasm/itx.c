@@ -51,8 +51,7 @@ static const char *const dpcm_names[] = {
 
 static int generate_coefs(coef *coeff, const enum RectTxfmSize tx,
                           const enum TxfmType txtp, const int sw, const int sh,
-                          const int subsh, int *const max_eob, const int dpcm,
-                          const int coef_max)
+                          const int subsh, int *const max_eob, const int coef_max)
 {
     /* Generate topleft coefficients such that the return value (being the
      * coefficient scantable index for the eob token) guarantees that only
@@ -83,10 +82,7 @@ static int generate_coefs(coef *coeff, const enum RectTxfmSize tx,
         if (!eob && (rcx > sub_low || rcy > sub_low))
             eob = n; /* lower boundary */
 
-        if ((dpcm == 1 && !rcx) || (dpcm == 2 && !rcy))
-            coeff[rc] = coef_max >> 1; // test dpcm overflow in the first row/col
-        else
-            coeff[rc] = (rnd() & coef_max) - coef_sign;
+        coeff[rc] = (rnd() & coef_max) - coef_sign;
     }
     *max_eob = n - 1;
 
@@ -218,8 +214,7 @@ static void check_itxfm_add(const Dav2dInvTxfmDSPContext *const c,
         const enum TxfmType txtp = valid_txtp_per_txsz[tx][txtp_idx];
         const enum Tx1dType hor1d = txtp & 0x7, ver1d = txtp >> 5;
         const int is_inv = ((txtp >> 3) & 0x3) == TX_CLASS_2D_INV;
-        const int n_dpcm =
-            1 + 2 * (txtp == WHT_WHT || (hor1d == IDENTITY && ver1d == IDENTITY));
+        const int n_dpcm = 1 + 2 * (txtp == WHT_WHT);
         for (int dpcm = 0; dpcm < n_dpcm; dpcm++)
             for (int subsh = !!txtp; subsh < subsh_max; subsh++) {
                 if (!check_func(c->itxfm_add[tx],
@@ -233,7 +228,7 @@ static void check_itxfm_add(const Dav2dInvTxfmDSPContext *const c,
                 {
                     int max_eob;
                     const int eob = generate_coefs(coeff[0], tx, txtp, sw, sh,
-                                                   subsh, &max_eob, dpcm,
+                                                   subsh, &max_eob,
                                                    (1 << coef_bits) - 1);
                     memcpy(coeff[1], coeff[0], sizeof(*coeff));
 
@@ -266,7 +261,7 @@ static void check_itxfm_add(const Dav2dInvTxfmDSPContext *const c,
                     /* Only benchmark with coef_bits_min */
                     int max_eob;
                     generate_coefs(coeff[0], tx, txtp, sw, sh, subsh, &max_eob,
-                                   dpcm, (1 << coef_bits_min) - 1);
+                                   (1 << coef_bits_min) - 1);
                     memcpy(coeff[1], coeff[0], sizeof(*coeff));
 
                     CLEAR_PIXEL_RECT(c_dst);

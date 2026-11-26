@@ -134,6 +134,7 @@ inv_txfm_add_c(pixel *dst, const ptrdiff_t stride, coef *const coeff,
         inv_txfm_add_wht_wht_4x4_c(dst, stride, coeff, txtp, eob HIGHBD_TAIL_SUFFIX);
         return;
     }
+    assert(!(txtp >> 8)); // no DPCM
     const TxfmInfo *const t_dim = &dav2d_txfm_dimensions[tx];
     const uint8_t *const tx_shift = dav2d_tx_shift[tx];
     const int w = 4 * t_dim->w, h = 4 * t_dim->h;
@@ -252,7 +253,7 @@ inv_txfm_add_c(pixel *dst, const ptrdiff_t stride, coef *const coeff,
             }
         }
     } else {
-        residual_add(dst, stride, c, w, h, rnd, shift, txtp >> 8 HIGHBD_TAIL_SUFFIX);
+        residual_add(dst, stride, c, w, h, rnd, shift, 0 HIGHBD_TAIL_SUFFIX);
     }
 }
 
