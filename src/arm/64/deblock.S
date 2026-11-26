@@ -581,3 +581,186 @@ function setup_thr_cols_sb64_dq_8bpc_neon, export=1
         strb            w10, [x5, #16]
         ret             x15
 endfunc
+
+// void dav2d_setup_thr_sb64_simple_8bpc_neon(
+//     pixel (*thr_dst)[16 * 16], const uint16_t (*const mask)[5][4],
+//     const pixel thr_lut[2][16], const int w4, const int h4);
+//
+// Expands each column's mask bits to select full or right-shifted-by-3
+// q and side thresholds. Heights of 8 and 16 process four and two columns
+// per iteration respectively; other heights process one column at a time
+// with partial stores to write only the requested rows.
+function setup_thr_sb64_simple_8bpc_neon, export=1
+        movrel          x9,  X(deblock_comparisons)     // table address
+        add             x6,  x2,  #16
+        ldp             q29, q30, [x9]                  // bit masks; mask shuffle
+        ld1r            {v17.16b}, [x2]                 // thr_lut; q threshold
+        ld1r            {v16.16b}, [x6]                 // side threshold
+        add             x1,  x1,  #32                   // mask
+        ushr            v18.16b, v17.16b, #3            // shifted q threshold
+        add             x5,  x0,  #256                  // q/side destination
+        ushr            v19.16b, v16.16b, #3            // shifted side threshold
+
+        cmp             w4,  #8                         // h4
+        b.eq            L(setup_thr_simple_h4_8)
+        b.lt            L(setup_thr_simple_h4_lt8)
+        cmp             w4,  #16
+        b.ne            L(setup_thr_simple_h4_gt8)
+
+L(setup_thr_simple_h4_16):
+        cmp             w3,  #2                         // width
+        b.lt            L(setup_thr_simple_h4_16_tail)
+L(setup_thr_simple_h4_16_2x):
+        ldr             h5,  [x1]                       // column 0 mask; mask pointer
+        sub             w3,  w3,  #2                    // width
+        ldr             h6,  [x1, #40]                  // column 1 mask
+        tbl             v5.16b,  {v5.16b},  v30.16b     // mask shuffle
+        tbl             v6.16b,  {v6.16b},  v30.16b
+        cmtst           v5.16b,  v5.16b,  v29.16b       // bit masks
+        cmtst           v6.16b,  v6.16b,  v29.16b
+        mov             v20.16b, v5.16b                 // side column 0 mask
+        mov             v21.16b, v6.16b                 // side column 1 mask
+        add             x1,  x1,  #80
+        cmp             w3,  #2
+        bsl             v5.16b,  v18.16b, v17.16b       // shifted/full q thresholds
+        bsl             v6.16b,  v18.16b, v17.16b
+        bsl             v20.16b, v19.16b, v16.16b       // shifted/full side thresholds
+        bsl             v21.16b, v19.16b, v16.16b
+        stp             q5,  q6,  [x0],  #32            // q destination
+        stp             q20, q21, [x5],  #32            // side destination
+        b.ge            L(setup_thr_simple_h4_16_2x)
+L(setup_thr_simple_h4_16_tail):
+        cbz             w3,  L(setup_thr_simple_h4_16_ret) // width
+        ldr             h5,  [x1]                       // mask; mask pointer
+        tbl             v5.16b,  {v5.16b},  v30.16b     // mask shuffle
+        cmtst           v5.16b,  v5.16b,  v29.16b       // bit masks
+        bit             v17.16b, v18.16b, v5.16b        // q thresholds
+        bit             v16.16b, v19.16b, v5.16b        // side thresholds
+        str             q17, [x0]                       // q destination
+        str             q16, [x5]                       // side destination
+L(setup_thr_simple_h4_16_ret):
+        ret
+
+        // h4 > 8 and h4 < 16
+L(setup_thr_simple_h4_gt8):
+        ldr             h5,  [x1],  #40                 // mask bits; mask pointer
+        add             x10, x0,  #8                    // q tail pointer
+        tbl             v5.16b,  {v5.16b},  v30.16b     // mask shuffle
+        add             x11, x5,  #8                    // side tail pointer
+        cmtst           v5.16b,  v5.16b,  v29.16b       // bit masks
+        subs            w3,  w3,  #1                    // width
+        mov             v6.16b,  v5.16b                 // side mask
+        bsl             v5.16b,  v18.16b, v17.16b       // shifted/full q thresholds
+        bsl             v6.16b,  v19.16b, v16.16b       // shifted/full side thresholds
+        fmov            x7,  v5.d[1]                    // q tail
+        fmov            x8,  v6.d[1]                    // side tail
+
+        // Store 32 bits of q and side tails, then shift down to store
+        // the next 16 bits.
+        tbz             w4,  #2,  L(setup_thr_simple_h4_gt8_2b)
+        str             w7,  [x10], #4
+        str             w8,  [x11], #4
+        lsr             x7,  x7,  #32
+        lsr             x8,  x8,  #32
+L(setup_thr_simple_h4_gt8_2b):
+        tbz             w4,  #1,  L(setup_thr_simple_h4_gt8_1b)
+        strh            w7,  [x10], #2
+        strh            w8,  [x11], #2
+        lsr             w7,  w7,  #16
+        lsr             w8,  w8,  #16
+L(setup_thr_simple_h4_gt8_1b):
+        tbz             w4,  #0,  L(setup_thr_simple_h4_gt8_next)
+        strb            w7,  [x10]
+        strb            w8,  [x11]
+L(setup_thr_simple_h4_gt8_next):
+        str             d5,  [x0],  #16                 // q destination
+        str             d6,  [x5],  #16                 // side destination
+        b.ne            L(setup_thr_simple_h4_gt8)
+        ret
+
+        .align 4
+L(setup_thr_simple_h4_8):
+        cmp             w3,  #4                         // width
+        b.lt            L(setup_thr_simple_h4_8_tail)
+        mov             w7,  #80                        // mask stride
+        add             x9,  x1,  #40                   // odd-column mask pointer
+        // Keep this hot loop 16-byte aligned; the setup above is four instructions.
+L(setup_thr_simple_h4_8_4x):
+        ld1r            {v5.8b},  [x1],  x7             // column 0 mask; even-column mask pointer
+        ld1r            {v20.8b}, [x9],  x7             // column 1 mask; odd-column mask pointer
+        ld1r            {v6.8b},  [x1],  x7             // column 2 mask
+        ld1r            {v21.8b}, [x9],  x7             // column 3 mask
+        mov             v5.d[1], v20.d[0]
+        mov             v6.d[1], v21.d[0]
+        cmtst           v5.16b,  v5.16b,  v29.16b       // bit masks
+        cmtst           v6.16b,  v6.16b,  v29.16b
+        sub             w3,  w3,  #4                    // width
+        mov             v20.16b, v5.16b
+        mov             v21.16b, v6.16b
+        cmp             w3,  #4
+        bsl             v5.16b,  v18.16b, v17.16b       // shifted/full q thresholds
+        bsl             v6.16b,  v18.16b, v17.16b
+        mov             d22, v5.d[1]                    // q column 1
+        bsl             v20.16b, v19.16b, v16.16b       // shifted/full side thresholds
+        mov             d23, v6.d[1]                    // q column 3
+        bsl             v21.16b, v19.16b, v16.16b
+        mov             d24, v20.d[1]                   // side column 1
+        mov             d25, v21.d[1]                   // side column 3
+        str             d22, [x0, #16]                  // q destination
+        str             d6,  [x0, #32]
+        str             d23, [x0, #48]
+        str             d5,  [x0],  #64
+        str             d24, [x5, #16]                  // side destination
+        str             d21, [x5, #32]
+        str             d25, [x5, #48]
+        str             d20, [x5],  #64
+        b.ge            L(setup_thr_simple_h4_8_4x)
+L(setup_thr_simple_h4_8_tail):
+        cbz             w3,  L(setup_thr_simple_h4_8_ret) // width
+L(setup_thr_simple_h4_8_1x):
+        ld1r            {v5.8b},  [x1]                  // mask; mask pointer
+        add             x1,  x1,  #40
+        cmtst           v5.8b,   v5.8b,   v29.8b        // bit masks
+        mov             v6.8b,   v5.8b                  // side mask
+        subs            w3,  w3,  #1                    // width
+        bsl             v5.8b,   v18.8b,  v17.8b        // shifted/full q thresholds
+        bsl             v6.8b,   v19.8b,  v16.8b        // shifted/full side thresholds
+        str             d5,  [x0],  #16                 // q destination
+        str             d6,  [x5],  #16                 // side destination
+        b.ne            L(setup_thr_simple_h4_8_1x)
+L(setup_thr_simple_h4_8_ret):
+        ret
+
+L(setup_thr_simple_h4_lt8):
+        ld1r            {v5.8b},  [x1]                  // mask; mask pointer
+        add             x1,  x1,  #40
+        cmtst           v5.8b,   v5.8b,   v29.8b        // bit masks
+        mov             v6.8b,   v5.8b                  // q mask
+        subs            w3,  w3,  #1                    // width
+        bsl             v6.8b,   v18.8b,  v17.8b        // shifted/full q thresholds
+        bsl             v5.8b,   v19.8b,  v16.8b        // shifted/full side thresholds
+        fmov            x7,  d6                         // q tail
+        fmov            x8,  d5                         // side tail
+        mov             x10, x0                         // q destination pointer
+        mov             x11, x5                         // side destination pointer
+        tbz             w4,  #2,  L(setup_thr_simple_h4_lt8_2b) // height
+        str             w7,  [x10], #4
+        str             w8,  [x11], #4
+        lsr             x7,  x7,  #32
+        lsr             x8,  x8,  #32
+L(setup_thr_simple_h4_lt8_2b):
+        tbz             w4,  #1,  L(setup_thr_simple_h4_lt8_1b)
+        strh            w7,  [x10], #2
+        strh            w8,  [x11], #2
+        lsr             w7,  w7,  #16
+        lsr             w8,  w8,  #16
+L(setup_thr_simple_h4_lt8_1b):
+        tbz             w4,  #0,  L(setup_thr_simple_h4_lt8_next)
+        strb            w7,  [x10]
+        strb            w8,  [x11]
+L(setup_thr_simple_h4_lt8_next):
+        add             x0,  x0,  #16
+        add             x5,  x5,  #16
+        b.ne            L(setup_thr_simple_h4_lt8)
+        ret
+endfunc
