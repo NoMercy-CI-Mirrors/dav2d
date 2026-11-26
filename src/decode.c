@@ -4812,10 +4812,8 @@ int dav2d_decode_tile_sbrow(Dav2dTaskContext *const t) {
     // this can be left set if decoding a previous intra region failed
     t->intra_region = 0;
 
-    // FIXME turn into assert by not scheduling tip frame entropy parsing tasks
-    if (f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_OUTPUT &&
-        t->task_thread.pass == PASS_ENTROPY)
-        return 0;
+    assert(f->frame_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_OUTPUT ||
+           t->task_thread.pass != PASS_ENTROPY);
 
     if (IS_INTER_OR_SWITCH(f->frame_hdr) || f->frame_hdr->allow_intrabc) {
         if (t->task_thread.pass & PASS_MVRES) {
@@ -5450,8 +5448,6 @@ void dav2d_decode_tip_frame_init(Dav2dFrameContext *const f) {
                     atomic_init(&ts->progress[p], ts->tiling.row_start >> 4);
         }
     }
-    atomic_store_explicit(&f->task_thread.entropy_task_counter,
-                          dav2d_num_avg_cdf_tiles(f->frame_hdr), memory_order_relaxed);
 }
 
 int dav2d_decode_frame_main(Dav2dFrameContext *const f) {
@@ -5833,8 +5829,12 @@ int dav2d_submit_frame(Dav2dContext *const c) {
     const int n_passes = c->task_thread.n_passes;
     const int cols = f->frame_hdr->tiling.t.cols;
     const int rows = f->frame_hdr->tiling.t.rows;
-    f->task_thread.task_counter =
-        cols * rows * n_passes + f->sb64h + f->sbh * (n_passes > 1);
+    unsigned pass_mask = (1U << n_passes) - 1;
+    if (n_passes > 1 && f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_OUTPUT)
+        pass_mask &= ~1U; // no entropy pass
+    f->task_thread.pass_mask = pass_mask;
+    f->task_thread.task_counter = cols * rows * popcnt(pass_mask) + f->sb64h +
+                                  f->sbh * (n_passes > 1 && pass_mask & 1);
 
     // ref_mvs
     if (IS_INTER_OR_SWITCH(f->frame_hdr) || f->frame_hdr->allow_intrabc) {

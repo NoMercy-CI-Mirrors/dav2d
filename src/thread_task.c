@@ -243,11 +243,16 @@ int dav2d_task_create_tile_sbrow(Dav2dFrameContext *const f) {
     f->task_thread.tile_tasks[1] = tasks + num_tasks;
     f->task_thread.tile_tasks[2] = tasks + num_tasks * 2;
 
+    const unsigned pass_mask = f->task_thread.pass_mask;
     f->task_thread.done[0] = 0;
-    f->task_thread.done[1] = 0;
+    f->task_thread.done[1] = !(pass_mask & 1);
+    if (!(pass_mask & 1) && f->c->n_fc > 1)
+        atomic_store_explicit(&f->cur.progress[0], UINT_MAX, memory_order_release);
 
     Dav2dTask *prev_t = NULL;
     for (int pass = 0; pass < n_passes; pass++, tasks += num_tasks) {
+        if (!(pass_mask & (1U << pass))) continue;
+
         Dav2dTask *pf_t = NULL;
         if (!(n_passes == 3 && pass == 1)) {
             const int res = create_filter_sbrow(f, pass + 1 != n_passes, &pf_t);
@@ -280,7 +285,7 @@ int dav2d_task_create_tile_sbrow(Dav2dFrameContext *const f) {
     }
 
     atomic_store_explicit(&f->task_thread.init_done, 1, memory_order_relaxed);
-    add_pending(f, f->task_thread.tile_tasks[0], prev_t);
+    add_pending(f, f->task_thread.tile_tasks[ctz(pass_mask)], prev_t);
 
     return 0;
 }
@@ -350,8 +355,10 @@ static inline int check_tile(Dav2dTask *const t, Dav2dFrameContext *const f) {
     if (p1 < t->by64) return 1;
     if (p1 == TILE_ERROR) dav2d_thread_picture_set_error(&f->cur, DAV2D_ERR(EINVAL));
     int error = atomic_load_explicit(f->cur.error, memory_order_relaxed);
-    if (!error && pass > 0) {
-        const int p2 = atomic_load_explicit(&ts->progress[pass - 1], memory_order_acquire);
+    const unsigned prev_passes = f->task_thread.pass_mask & ((1U << pass) - 1);
+    if (!error && prev_passes) {
+        const int p2 = atomic_load_explicit(&ts->progress[ulog2(prev_passes)],
+                                            memory_order_acquire);
         if (p2 <= t->by64) return 1;
         if (p2 == TILE_ERROR) dav2d_thread_picture_set_error(&f->cur, DAV2D_ERR(EINVAL));
         error = atomic_load_explicit(f->cur.error, memory_order_relaxed);

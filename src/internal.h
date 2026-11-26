@@ -384,6 +384,7 @@ struct Dav2dFrameContext {
         int done[2];
         int retval;
         int task_counter;
+        unsigned pass_mask; // passes that are executed for this frame
         atomic_int entropy_task_counter;
         struct Dav2dTask *taskq;
         // Points to the task directly before the cur pointer in the queue.
