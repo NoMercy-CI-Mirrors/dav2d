@@ -833,20 +833,11 @@ void *dav2d_worker_task(void *data) {
 
             tc->ts = ts;
             tc->by = by64 << 4;
-            switch (n_passes) {
-            case 1: // this should only happen in single-threaded mode, not here
-            default: abort();
-            case 2:
-                assert(t->type != DAV2D_TASK_TYPE_TILE_MV_RESOLUTION);
-                tc->task_thread.pass = t->type == DAV2D_TASK_TYPE_TILE_ENTROPY ?
-                                       PASS_ENTROPY : PASS_MVRES | PASS_RECON;
-                break;
-            case 3:
-                tc->task_thread.pass =
-                    t->type == DAV2D_TASK_TYPE_TILE_ENTROPY ? PASS_ENTROPY :
-                    t->type == DAV2D_TASK_TYPE_TILE_MV_RESOLUTION ? PASS_MVRES : PASS_RECON;
-                break;
-            }
+            tc->task_thread.pass =
+                t->type == DAV2D_TASK_TYPE_TILE_ENTROPY ? PASS_ENTROPY :
+                t->type == DAV2D_TASK_TYPE_TILE_MV_RESOLUTION ? PASS_MVRES :
+                n_passes == 3 && f->task_thread.pass_mask & 2 ? PASS_RECON :
+                PASS_MVRES | PASS_RECON;
             if (!error && dav2d_decode_tile_sbrow(tc)) {
                 error = DAV2D_ERR(EINVAL);
                 dav2d_thread_picture_set_error(&f->cur, error);

@@ -5832,6 +5832,8 @@ int dav2d_submit_frame(Dav2dContext *const c) {
     unsigned pass_mask = (1U << n_passes) - 1;
     if (n_passes > 1 && f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_OUTPUT)
         pass_mask &= ~1U; // no entropy pass
+    if (n_passes > 2 && IS_KEY_OR_INTRA(f->frame_hdr))
+        pass_mask &= ~2U; // resolve intrabc motion vectors during reconstruction
     f->task_thread.pass_mask = pass_mask;
     f->task_thread.task_counter = cols * rows * popcnt(pass_mask) + f->sb64h +
                                   f->sbh * (n_passes > 1 && pass_mask & 1);
