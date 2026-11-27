@@ -72,7 +72,7 @@ static inline int reset_task_cur(const Dav2dContext *const c,
     if (ttd->cur < c->n_fc && cur_frame_idx < min_frame_idx)
         return 0;
     for (ttd->cur = min_frame_idx - first; ttd->cur < c->n_fc; ttd->cur++)
-        if (c->fc[(first + ttd->cur) % c->n_fc].task_thread.task_head)
+        if (c->fc[(first + ttd->cur) % c->n_fc].task_thread.taskq)
             break;
 cur_found:
     for (unsigned i = ttd->cur; i < c->n_fc; i++)
@@ -101,7 +101,7 @@ static void insert_task(Dav2dFrameContext *const f, Dav2dTask *const t) {
     if (atomic_load_explicit(f->c->flush, memory_order_relaxed)) return;
     // insert task back into task queue
     Dav2dTask *t_ptr, *prev_t = NULL;
-    for (t_ptr = f->task_thread.task_head;
+    for (t_ptr = f->task_thread.taskq;
          t_ptr; prev_t = t_ptr, t_ptr = t_ptr->next)
     {
         // entropy coding precedes other steps
@@ -136,8 +136,7 @@ static void insert_task(Dav2dFrameContext *const f, Dav2dTask *const t) {
         if (t_tile_idx < p_tile_idx) break;
     }
     if (prev_t) prev_t->next = t;
-    else f->task_thread.task_head = t;
-    if (!t_ptr) f->task_thread.task_tail = t;
+    else f->task_thread.taskq = t;
     t->next = t_ptr;
     reset_task_cur(f->c, f->task_thread.ttd, t->frame_idx);
 }
@@ -431,7 +430,7 @@ static inline Dav2dTask *find_init_task(const Dav2dContext *const c,
     for (unsigned i = 0; i < c->n_fc; i++) {
         Dav2dFrameContext *const f = &c->fc[(first + i) % c->n_fc];
         if (atomic_load_explicit(&f->task_thread.init_done, memory_order_relaxed)) continue;
-        Dav2dTask *const t = f->task_thread.task_head;
+        Dav2dTask *const t = f->task_thread.taskq;
         if (!t) continue;
         if (t->type == DAV2D_TASK_TYPE_INIT) {
             *res_f = f;
@@ -524,7 +523,7 @@ static Dav2dTask *find_task(const Dav2dContext *const c,
         // merging can move cur back to an earlier frame
         if (merge_pending_frame(f) && ttd->cur != cur) continue;
         Dav2dTask *prev_t = f->task_thread.task_cur_prev;
-        for (Dav2dTask *t = prev_t ? prev_t->next : f->task_thread.task_head;
+        for (Dav2dTask *t = prev_t ? prev_t->next : f->task_thread.taskq;
              t; prev_t = t, t = t->next)
         {
             if (task_ready(c, f, t)) {
@@ -753,9 +752,8 @@ void *dav2d_worker_task(void *data) {
     found:
         // remove t from list
         if (prev_t) prev_t->next = t->next;
-        else f->task_thread.task_head = t->next;
-        if (!t->next) f->task_thread.task_tail = prev_t;
-        if (t->type > DAV2D_TASK_TYPE_INIT_CDF && !f->task_thread.task_head)
+        else f->task_thread.taskq = t->next;
+        if (t->type > DAV2D_TASK_TYPE_INIT_CDF && !f->task_thread.taskq)
             ttd->cur++;
         t->next = NULL;
         // Only wake up another thread if there's more work available and no

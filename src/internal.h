@@ -385,7 +385,7 @@ struct Dav2dFrameContext {
         int retval;
         int task_counter;
         atomic_int entropy_task_counter;
-        struct Dav2dTask *task_head, *task_tail;
+        struct Dav2dTask *taskq;
         // Points to the task directly before the cur pointer in the queue.
         // This cur pointer is theoretical here, we actually keep track of the
         // "prev_t" variable. This is needed to not loose the tasks in
