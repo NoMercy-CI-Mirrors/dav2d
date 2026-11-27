@@ -552,8 +552,10 @@ static Dav2dTask *find_task(const Dav2dContext *const c,
 {
     const unsigned first = atomic_load_explicit(&ttd->first, memory_order_relaxed);
     while (ttd->cur < c->n_fc) {
-        Dav2dFrameContext *const f = &c->fc[(first + ttd->cur) % c->n_fc];
-        merge_pending_frame(f);
+        const unsigned cur = ttd->cur;
+        Dav2dFrameContext *const f = &c->fc[(first + cur) % c->n_fc];
+        // merging can move cur back to an earlier frame
+        if (merge_pending_frame(f) && ttd->cur != cur) continue;
         Dav2dTask *prev_t = f->task_thread.task_cur_prev;
         for (Dav2dTask *t = prev_t ? prev_t->next : f->task_thread.task_head;
              t; prev_t = t, t = t->next)
