@@ -783,43 +783,58 @@ static void check_sad_refine_mv(Dav2dMCDSPContext *const c) {
 #endif
                 const int is_impl = rnd() & 1;
                 const int sw = w + 8, sh = h + 8;
-                // semi-random input
-                src1[0] = rnd() & bitdepth_max;
-                const int range = 1 + (rnd() % (bitdepth_max >> 4));
-                const int drange = 2 * range;
-                for (int x = 1; x < sw; x++) {
-                    src1[x] = iclip_pixel(src1[x - 1] + (rnd() % drange) - range);
-                }
-                for (int y = 1; y < sh; y++) {
-                    src1[y * sw] = iclip_pixel(src1[(y - 1) * sw] + (rnd() % drange) - range);
-                    for (int x = 1; x < sw; x++) {
-                        const int in1 = src1[(y - 1) * sw + x];
-                        const int in2 = src1[y * sw + x - 1];
-                        src1[y * sw + x] = iclip_pixel(((in1 + in2 + 1) >> 1) +
-                                                       (rnd() % drange) - range);
-                    }
-                }
-                // bias towards a particular outcome
-                const int dx = (rnd() % 5) - 2;
-                const int dy = (rnd() % 5) - 2;
-                for (int y = 0; y < sh; y++) {
-                    const int yy = (dy + y + sh) % sh;
-                    for (int x = 0; x < sw; x++) {
-                        const int xx = (dx + x + sw) % sw;
-                        const int in = src1[yy * sw + xx];
-                        src2[y * 24 + x] = iclip_pixel(in + (rnd() % drange) - range);
-                    }
-                }
                 struct OpflOffset c_o, a_o;
-                call_ref(src1, sw * sizeof(pixel), src2, 24 * sizeof(pixel),
-                         w, h, is_impl, &c_o HIGHBD_TAIL_SUFFIX);
-                call_new(src1, sw * sizeof(pixel), src2, 24 * sizeof(pixel),
-                         w, h, is_impl, &a_o HIGHBD_TAIL_SUFFIX);
-                if (c_o.x != a_o.x || c_o.y != a_o.y)
-                    if (fail())
-                        fprintf(stderr, "c_off=y:%d,x:%d != simd_off=y:%d,x:%d "
-                                "for input d=y:%d,x:%d @ size=%dx%d [r=%d]\n",
-                                c_o.y, c_o.x, a_o.y, a_o.x, dy, dx, w, h, range);
+                for (int hi_contrast = 1; hi_contrast >= 0; hi_contrast--) {
+                    int dx = 0, dy = 0, range = 0;
+                    if (hi_contrast) {
+                        // random binary pattern (max sad)
+                        for (int i = 0; i < sw * sh; i++)
+                            src1[i] = rnd() & 1 ? bitdepth_max : 0;
+                        for (int y = 0; y < sh; y++)
+                            for (int x = 0; x < sw; x++) {
+                                const int in = src1[y * sw + x];
+                                src2[y * 24 + x] = rnd() & 15 ? in : bitdepth_max - in;
+                            }
+                    } else {
+                        // semi-random input
+                        src1[0] = rnd() & bitdepth_max;
+                        range = 1 + (rnd() % (bitdepth_max >> 4));
+                        const int drange = 2 * range;
+                        for (int x = 1; x < sw; x++) {
+                            src1[x] = iclip_pixel(src1[x - 1] + (rnd() % drange) - range);
+                        }
+                        for (int y = 1; y < sh; y++) {
+                            src1[y * sw] = iclip_pixel(src1[(y - 1) * sw] + (rnd() % drange) - range);
+                            for (int x = 1; x < sw; x++) {
+                                const int in1 = src1[(y - 1) * sw + x];
+                                const int in2 = src1[y * sw + x - 1];
+                                src1[y * sw + x] = iclip_pixel(((in1 + in2 + 1) >> 1) +
+                                                               (rnd() % drange) - range);
+                            }
+                        }
+                        // bias towards a particular outcome
+                        dx = (rnd() % 5) - 2;
+                        dy = (rnd() % 5) - 2;
+                        for (int y = 0; y < sh; y++) {
+                            const int yy = (dy + y + sh) % sh;
+                            for (int x = 0; x < sw; x++) {
+                                const int xx = (dx + x + sw) % sw;
+                                const int in = src1[yy * sw + xx];
+                                src2[y * 24 + x] = iclip_pixel(in + (rnd() % drange) - range);
+                            }
+                        }
+                    }
+                    call_ref(src1, sw * sizeof(pixel), src2, 24 * sizeof(pixel),
+                             w, h, is_impl, &c_o HIGHBD_TAIL_SUFFIX);
+                    call_new(src1, sw * sizeof(pixel), src2, 24 * sizeof(pixel),
+                             w, h, is_impl, &a_o HIGHBD_TAIL_SUFFIX);
+                    if (c_o.x != a_o.x || c_o.y != a_o.y)
+                        if (fail())
+                            fprintf(stderr, "c_off=y:%d,x:%d != simd_off=y:%d,x:%d "
+                                    "for input d=y:%d,x:%d @ size=%dx%d [r=%d,hc=%d]\n",
+                                    c_o.y, c_o.x, a_o.y, a_o.x, dy, dx, w, h, range,
+                                    hi_contrast);
+                }
                 bench_new(src1, sw * sizeof(pixel), src2, 24 * sizeof(pixel),
                           w, h, is_impl, &a_o HIGHBD_TAIL_SUFFIX);
             }
