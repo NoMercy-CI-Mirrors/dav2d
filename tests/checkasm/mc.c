@@ -702,13 +702,16 @@ static void check_emuedge(Dav2dMCDSPContext *const c) {
                  const pixel *src, ptrdiff_t src_stride);
 
     int x, y, iw, ih;
-    for (int w = 4; w <= 64; w <<= 1)
+    for (int w = 2; w <= 64; w <<= 1)
         if (check_func(c->emu_edge, "emu_edge_w%d_%dbpc", w, BITDEPTH)) {
-            for (int h = 4; h <= 64; h <<= 1) {
+            for (int h = 2; h <= 64; h <<= 1) {
                 // we skip 0xf, since it implies that we don't need emu_edge
                 for (enum EdgeFlags edge = 0; edge < 0xf; edge++) {
-                    const int bw = w + (rnd() & 7);
-                    const int bh = h + (rnd() & 7);
+                    const int bw = w + (rnd() & (imin(w, 8) - 1));
+                    const int bh = h + (rnd() & (imin(h, 8) - 1));
+                    if ((bw == 2 && !(edge & (HAVE_LEFT | HAVE_RIGHT))) ||
+                        (bh == 2 && !(edge & (HAVE_TOP | HAVE_BOTTOM))))
+                        continue;
                     random_offset_for_edge(&x, &y, bw, bh, &iw, &ih, edge);
                     call_ref(bw, bh, iw, ih, x, y,
                              c_dst, 128 * sizeof(pixel), src, 96 * sizeof(pixel));
