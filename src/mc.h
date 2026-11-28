@@ -35,6 +35,20 @@
 
 #include "src/levels.h"
 
+/*
+ * The pixels of src that the mc (put) functions may read, for a w x h block
+ * at x..x+w-1, y..y+h-1:
+ *   horizontally: x..x+w-1 if mx == 0 (1 tap), and otherwise x..x+w for the
+ *                 bilinear filter (2 taps), x-1..x+w+1 for blocks of at
+ *                 most 4 pixels wide (4 taps), and x-3..x+w+3 for all other
+ *                 blocks (8 taps)
+ *   vertically:   y..y+h-1 if my == 0 (1 tap), and otherwise y..y+h for the
+ *                 bilinear filter (2 taps), and y-3..y+h+3 for all other
+ *                 filters (8 taps)
+ * Beyond the right edge of these, up to 64 bytes may be read too (since
+ * pictures and the emu_edge buffer are padded on the right), but the values
+ * are unused.
+ */
 #define decl_mc_fn(name) \
 void (name)(pixel *dst, ptrdiff_t dst_stride, \
             const pixel *src, ptrdiff_t src_stride, \
@@ -53,6 +67,21 @@ void (name)(pixel *dst, ptrdiff_t dst_stride, \
             const int16_t *abcd, int mx, int my HIGHBD_DECL_SUFFIX)
 typedef decl_warp8x8_fn(*warp8x8_fn);
 
+/*
+ * The pixels of src that the mct (prep) functions may read, for a w x h block
+ * at x..x+w-1, y..y+h-1:
+ *   horizontally: x..x+w-1 if mx == 0 (1 tap), and otherwise x..x+w for the
+ *                 bilinear filter (2 taps), x-1..x+w+1 for blocks of at
+ *                 most 4 pixels wide (4 taps), and x-3..x+w+3 for all other
+ *                 blocks (8 taps)
+ *   vertically:   y..y+h-1 if my == 0 (1 tap), and otherwise y..y+h for the
+ *                 bilinear filter (2 taps), y-1..y+h+1 for blocks of at
+ *                 most 4x4 pixels (4 taps), and y-3..y+h+3 for all other
+ *                 blocks (8 taps)
+ * Beyond the right edge of these, up to 64 bytes may be read too (since
+ * pictures and the emu_edge buffer are padded on the right), but the values
+ * are unused.
+ */
 #define decl_mct_fn(name) \
 void (name)(int16_t *tmp, ptrdiff_t dst_stride, \
             const pixel *src, ptrdiff_t src_stride, \

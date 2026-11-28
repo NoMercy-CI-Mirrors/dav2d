@@ -110,6 +110,9 @@ prep_c(int16_t *tmp, const ptrdiff_t tmp_stride,
 #define DAV2D_FILTER_8TAP_RND2(src, x, F, stride, rnd, sh) \
     ((FILTER_8TAP(src, x, F, stride) + (rnd)) >> (sh))
 
+#define DAV2D_FILTER_4TAP_RND2(src, x, F, stride, rnd, sh) \
+    ((FILTER_4TAP(src, x, F, stride) + (rnd)) >> (sh))
+
 #define DAV2D_FILTER_8TAP_RND3(src, x, F, sh) \
     ((FILTER_8TAP2(src, x, F) + ((1 << (sh)) >> 1)) >> (sh))
 
@@ -118,6 +121,9 @@ prep_c(int16_t *tmp, const ptrdiff_t tmp_stride,
 
 #define DAV2D_FILTER_8TAP_CLIP2(src, x, F, stride, rnd, sh) \
     iclip_pixel(DAV2D_FILTER_8TAP_RND2(src, x, F, stride, rnd, sh))
+
+#define DAV2D_FILTER_4TAP_CLIP2(src, x, F, stride, rnd, sh) \
+    iclip_pixel(DAV2D_FILTER_4TAP_RND2(src, x, F, stride, rnd, sh))
 
 #define DAV2D_FILTER_8TAP_CLIP3(src, x, F, sh) \
     iclip_pixel(DAV2D_FILTER_8TAP_RND3(src, x, F, sh))
@@ -162,14 +168,25 @@ put_8tap_c(pixel *dst, ptrdiff_t dst_stride,
             int16_t mid[64 * (64 + 7)], *mid_ptr = mid;
 
             src -= src_stride * 3;
-            do {
-                for (int x = 0; x < w; x++)
-                    mid_ptr[x] = DAV2D_FILTER_8TAP_RND(src, x, fh, 1,
-                                                       bits - intermediate_bits);
+            if (w <= 4 && filter_type >= 0) {
+                do {
+                    for (int x = 0; x < w; x++)
+                        mid_ptr[x] = DAV2D_FILTER_4TAP_RND(src, x, fh, 1,
+                                                           bits - intermediate_bits);
 
-                mid_ptr += 64;
-                src += src_stride;
-            } while (--tmp_h);
+                    mid_ptr += 64;
+                    src += src_stride;
+                } while (--tmp_h);
+            } else {
+                do {
+                    for (int x = 0; x < w; x++)
+                        mid_ptr[x] = DAV2D_FILTER_8TAP_RND(src, x, fh, 1,
+                                                           bits - intermediate_bits);
+
+                    mid_ptr += 64;
+                    src += src_stride;
+                } while (--tmp_h);
+            }
 
             mid_ptr = mid + 64 * 3;
             do {
@@ -179,6 +196,16 @@ put_8tap_c(pixel *dst, ptrdiff_t dst_stride,
 
                 mid_ptr += 64;
                 dst += dst_stride;
+            } while (--h);
+        } else if (w <= 4 && filter_type >= 0) {
+            do {
+                for (int x = 0; x < w; x++) {
+                    dst[x] = DAV2D_FILTER_4TAP_CLIP2(src, x, fh, 1,
+                                                     intermediate_rnd, bits);
+                }
+
+                dst += dst_stride;
+                src += src_stride;
             } while (--h);
         } else {
             do {
