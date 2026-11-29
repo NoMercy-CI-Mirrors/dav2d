@@ -85,12 +85,14 @@ pw_2048:       times 2 dw 2048
 pw_8192:       times 2 dw 8192
 pw_27615:      times 2 dw 27615
 pw_32766:      times 2 dw 32766
+pw_32768:      times 2 dw 32768
 pw_m512:       times 2 dw -512
 pd_32:         dd 32
 pd_63:         dd 63
 pd_64:         dd 64
 pd_32768:      dd 32768
 pd_65538:      dd 65538
+pd_524288:     dd 32768*16
 pd_m524256:    dd -524256 ; -8192 << 6 + 32
 pd_0x3ff:      dd 0x3ff
 pd_8M:         dd 8192*1024
@@ -6470,6 +6472,7 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     mov               [rsp], r9d
 
     call .load2lines
+    vpbroadcastd        m13, [pw_32768] ; bias sums for 12bpc to fit in int16_t
     mov                 r9d, 0xffff
     cmp            byte r6m, 0
     je .w16_skip_thr
@@ -6478,7 +6481,7 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     lea                  r4, [p0q+p0sq*4+4]
     lea                  r9, [p1q+p1sq*4+4]
     call .sad20x4
-    mova                m14, m6
+    pxor                m14, m13, m6
     cmp                  hd, 8
     je .skip_16x16_thr_acc
 
@@ -6507,7 +6510,7 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     paddd              xm15, xm14
     movq                 r9, xm15
     rorx                 r4, r9, 32
-    add                 r9d, r4d
+    lea                 r9d, [r9+r4+32768*16]
     popcnt              r4d, r8m
     sub                 r4d, 8
     shrx                r9d, r9d, r4d
@@ -6523,11 +6526,10 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     sub                 r4d, 8
 .w16_main:
     mov                 r6m, r9d
-    pxor               xm15, xm15
     mov                 r8m, r4d
 %assign offset 0
 %rep 24
-    mova [rsp+offset*mmsize], m15
+    mova [rsp+offset*mmsize], m13
 %assign offset (offset+1)
 %endrep
 .loop16:
@@ -6575,7 +6577,7 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     lea                  r9, [rsp+19*mmsize]
     call .w16_line_x2_w_origin
     sub                  hd, 4
-    jl .skip_8x16_main
+    jl .aggregate_biased
     add                 p0q, p0s5q
     add                 p1q, p1s3q
     call .load2lines
@@ -6699,7 +6701,7 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     mov               [rsp], r9d
 
     ; load core data
-    pxor               xm15, xm15               ; h=16 bottom half aggregator
+    vpbroadcastd        m15, [pw_32768]         ; h=16 bottom half aggregator
     cmp                  hd, 8
     je .skip_8x16_thr_acc
     cmp            byte r6m, 0
@@ -6730,7 +6732,8 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     psubw                m4, m5
     REPX       {pabsw x, x}, m0, m2, m4
     paddw                m0, m2
-    paddw               m15, m0, m4
+    pxor                m15, m4
+    paddw               m15, m0
 
 .skip_8x16_thr_acc:
     movu                xm0, [p0q+p0sq*2]
@@ -6790,7 +6793,7 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     paddd              xm12, xm13
     movq                 r9, xm12
     rorx                 r4, r9, 32
-    add                 r9d, r4d
+    lea                 r9d, [r9+r4+32768*16]
     popcnt              r4d, r8m
     sub                 r4d, 8
     shrx                r9d, r9d, r4d
@@ -6888,10 +6891,12 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     mova                m10, m13
     lea                  r9, [rsp+19*mmsize]
     call .w8_line_top_w_origin
+    pxor               xm14, xm14               ; 8x8 sums fit in int16_t
     cmp                  hd, 8
-    je .skip_8x16_main
+    je .aggregate
 
     ; dy=-2
+    vpbroadcastd        m11, [pw_32768]
     lea                 p0q, [p0q+p0s3q*4]      ; &p0[y=12]
     lea                 p1q, [p1q+p1s3q*4]      ; &p1[y=12]
     movu                xm1, [p1q+p1s5q*2]
@@ -6971,7 +6976,9 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     lea                  r9, [rsp+19*mmsize]
     call .w8_line_bottom_w_origin
 
-.skip_8x16_main:
+.aggregate_biased:
+    vpbroadcastd        m14, [pd_524288]
+.aggregate:
     ; aggregate values and return
     vpbroadcastd        m15, [pw_1]
 %macro SAD_REFINE_MV_HADD2 5 ; dst, a0, b0, a1, b1
@@ -7005,7 +7012,8 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     phaddd               m2, m5
 
     ; shift down, find the lowest
-    REPX    {vpsrlvd x, m6}, m0, m1, m2
+    REPX   {paddd   x, m14}, m0, m1, m2
+    REPX   {vpsrlvd x, m6 }, m0, m1, m2
     packusdw             m0, m1
     vextracti128        xm1, m0, 1
     vextracti128        xm3, m2, 1
@@ -7174,6 +7182,7 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     psubw               m14, m6
     REPX       {pabsw x, x}, m13, m14
     paddw               m12, [r9+0*mmsize]
+    pxor                m13, m11
     paddw               m13, m14
     paddw               m12, m13
     mova      [r9+0*mmsize], m12
@@ -7189,6 +7198,7 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     psubw               m14, m15
     REPX       {pabsw x, x}, m12, m13, m14
     paddw               m12, [r9+1*mmsize]
+    pxor                m13, m11
     paddw               m13, m14
     paddw               m12, m13                ; sad(p0,p1) @ dy=0,dx=-2
     mova      [r9+1*mmsize], m12
@@ -7210,6 +7220,7 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     psubw               m14, m6
     REPX       {pabsw x, x}, m13, m14
     paddw               m12, [r9+2*mmsize]
+    pxor                m13, m11
     paddw               m13, m14
     paddw               m12, m13                ; sad(p0,p1) @ dy=0,dx=-1
     mova      [r9+2*mmsize], m12
@@ -7231,6 +7242,7 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     psubw               m14, m7
     REPX       {pabsw x, x}, m13, m14
     paddw               m12, [r9+3*mmsize]
+    pxor                m13, m11
     paddw               m13, m14
     paddw               m12, m13                ; sad(p0,p1) @ dy=0,dx=+1
     mova      [r9+3*mmsize], m12
@@ -7245,6 +7257,7 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     psubw               m14, m15
     REPX       {pabsw x, x}, m12, m13, m14
     paddw               m12, [r9+4*mmsize]
+    pxor                m13, m11
     paddw               m13, m14
     paddw               m12, m13                ; sad(p0,p1) @ dy=0,dx=+2
     mova      [r9+4*mmsize], m12
