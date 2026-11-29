@@ -6522,8 +6522,9 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     popcnt              r4d, r8m
     sub                 r4d, 8
 .w16_main:
-    mov                 r6m, r9w
+    mov                 r6m, r9d
     pxor               xm15, xm15
+    mov                 r8m, r4d
 %assign offset 0
 %rep 24
     mova [rsp+offset*mmsize], m15
@@ -6756,7 +6757,7 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     vinserti128         m10, [p0q+p0s3q*4+16], 1
     vinserti128          m9, [p1q+p1s3q*4], 1
     vinserti128         m11, [p1q+p1s3q*4+16], 1
-    mov                 r9w, 0xffff
+    mov                 r9d, 0xffff
     cmp            byte r6m, 0
     je .w8_skip_thr
     vpblendd            m12, m1, m0, 00010001b
@@ -6804,8 +6805,9 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     sub                 r4d, 8
 .w8_main:
     ; dy=0
-    mov                 r6m, r9w
+    mov                 r6m, r9d
     lea                  r9, [rsp-1*mmsize]
+    mov                 r8m, r4d
     call .w8_line_top
 
     ; dy=-2
@@ -6972,67 +6974,42 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
 .skip_8x16_main:
     ; aggregate values and return
     vpbroadcastd        m15, [pw_1]
-    pmaddwd              m0, m15, [rsp+ 5*mmsize]
-    pmaddwd              m6, m15, [rsp+ 6*mmsize]
-    pmaddwd              m7, m15, [rsp+ 4*mmsize]
-    pmaddwd              m8, m15, [rsp+ 7*mmsize]
-    pmaddwd              m3, m15, [rsp+ 8*mmsize]
-    pmaddwd              m9, m15, [rsp+15*mmsize]
-    pmaddwd             m10, m15, [rsp+16*mmsize]
-    pmaddwd             m11, m15, [rsp+14*mmsize]
-    phaddd               m0, m6
-    phaddd               m7, m8
-    phaddd               m3, m9
-    phaddd              m10, m11
-    phaddd               m0, m7
-    phaddd               m3, m10
-    pmaddwd              m1, m15, [rsp+17*mmsize]
-    pmaddwd              m6, m15, [rsp+18*mmsize]
-    pmaddwd              m7, m15, [rsp+ 0*mmsize]
-    pmaddwd              m8, m15, [rsp+ 1*mmsize]
-    pmaddwd              m4, m15, [rsp+ 2*mmsize]
-    pmaddwd              m9, m15, [rsp+ 3*mmsize]
-    pmaddwd             m10, m15, [rsp+20*mmsize]
-    pmaddwd             m11, m15, [rsp+21*mmsize]
-    phaddd               m1, m6
-    phaddd               m7, m8
-    phaddd               m4, m9
-    phaddd              m10, m11
-    phaddd               m1, m7
-    phaddd               m4, m10
-    pmaddwd              m2, m15, [rsp+19*mmsize]
-    pmaddwd              m6, m15, [rsp+22*mmsize]
-    pmaddwd              m7, m15, m12 ; [rsp+23*mmsize]
-    pmaddwd              m8, m15, [rsp+10*mmsize]
-    pmaddwd              m5, m15, [rsp+11*mmsize]
-    pmaddwd              m9, m15, [rsp+ 9*mmsize]
-    pmaddwd             m10, m15, [rsp+12*mmsize]
-    pmaddwd             m11, m15, [rsp+13*mmsize]
-    phaddd               m2, m6
-    phaddd               m7, m8
-    phaddd               m5, m9
-    phaddd              m10, m11
-    phaddd               m2, m7
-    phaddd               m5, m10
+%macro SAD_REFINE_MV_HADD2 5 ; dst, a0, b0, a1, b1
+    pmaddwd             m%1, m15, %2
+    pmaddwd              m6, m15, %3
+    pmaddwd              m7, m15, %4
+    pmaddwd              m8, m15, %5
+    vperm2i128           m9, m%1, m6, 0x21
+    vpblendd            m%1, m6, 0xf0
+    vperm2i128           m6, m7, m8, 0x21
+    vpblendd             m7, m8, 0xf0
+    paddd               m%1, m9
+    paddd                m7, m6
+    phaddd              m%1, m7
+%endmacro
+    SAD_REFINE_MV_HADD2   0, [rsp+ 5*mmsize], [rsp+17*mmsize], \
+                             [rsp+ 6*mmsize], [rsp+18*mmsize]
+    SAD_REFINE_MV_HADD2   3, [rsp+ 4*mmsize], [rsp+ 0*mmsize], \
+                             [rsp+ 7*mmsize], [rsp+ 1*mmsize]
+    SAD_REFINE_MV_HADD2   1, [rsp+ 8*mmsize], [rsp+ 2*mmsize], \
+                             [rsp+15*mmsize], [rsp+ 3*mmsize]
+    SAD_REFINE_MV_HADD2   4, [rsp+16*mmsize], [rsp+20*mmsize], \
+                             [rsp+14*mmsize], [rsp+21*mmsize]
+    SAD_REFINE_MV_HADD2   2, [rsp+19*mmsize], [rsp+11*mmsize], \
+                             [rsp+22*mmsize], [rsp+ 9*mmsize]
+    SAD_REFINE_MV_HADD2   5, m12,             [rsp+12*mmsize], \
+                             [rsp+10*mmsize], [rsp+13*mmsize] ; m12=[rsp+23*mmsize]
+    vpbroadcastd         m6, r8m
+    phaddd               m0, m3
+    phaddd               m1, m4
+    phaddd               m2, m5
 
     ; shift down, find the lowest
-    movd               xm12, r4d
-    vextracti128        xm6, m0, 1
-    vextracti128        xm7, m1, 1
-    vextracti128        xm8, m2, 1
-    vextracti128        xm9, m3, 1
-    vextracti128       xm10, m4, 1
-    vextracti128       xm11, m5, 1
-    paddd               xm0, xm6
-    paddd               xm1, xm7
-    paddd               xm2, xm8
-    paddd               xm3, xm9
-    paddd               xm4, xm10
-    paddd               xm5, xm11
-    REPX    {psrld x, xm12}, xm0, xm1, xm2, xm3, xm4, xm5
-    packusdw            xm0, xm3
-    packusdw            xm1, xm4
-    packusdw            xm2, xm5
+    REPX    {vpsrlvd x, m6}, m0, m1, m2
+    packusdw             m0, m1
+    vextracti128        xm1, m0, 1
+    vextracti128        xm3, m2, 1
+    packusdw            xm2, xm3
     REPX  {phminposuw x, x}, xm0, xm1, xm2
     movd                r0d, xm0
     movd                r1d, xm1
