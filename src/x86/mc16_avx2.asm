@@ -6701,6 +6701,8 @@ cglobal sad_refine_mv_16bpc, 4, 11, 16, 24 * mmsize, \
     pxor               xm15, xm15               ; h=16 bottom half aggregator
     cmp                  hd, 8
     je .skip_8x16_thr_acc
+    cmp            byte r6m, 0
+    je .skip_8x16_thr_acc
 
     lea                  r9, [p0q+p0s3q*4]
     movu                xm0, [r9+p0sq*2+4]
