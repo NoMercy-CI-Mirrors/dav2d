@@ -2191,6 +2191,7 @@ int dav2d_refmvs_init_frame(refmvs_frame *const rf,
                 rf->rp_map[n][m] = (refmvs_traj_map *) mem;
                 mem += rp_map_sz;
             }
+        memset(rf->rp_map[0][0], 0x80, 3 * 7 * rp_map_sz); // 0x8080=INVALID_TRAJ
         rf->n_traj = n_traj;
     }
 
