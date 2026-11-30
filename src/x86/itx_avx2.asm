@@ -142,7 +142,6 @@ flipddt8_mat:   dw  80,  82, -98, -66,  53,  26, -41,  -6
 adst4_mat:      dw  18,  75,  50,  18,  75, -89;  89,  50
 flipadst4_mat:  dw  89,  50,  75, -89,  50,  18,  18,  75
 
-pb_14_15:       times 2 db 14, 15
 pw_256:         times 2 dw 256
 pw_512:         times 2 dw 512
 pw_1024:        times 2 dw 1024
@@ -960,13 +959,6 @@ ALIGN function_align
     IWHT4_1D_PACKED
     punpckhqdq           m0, m1
     punpcklqdq           m1, m2
-    jmp .pass2_identity_end
-
-.pass2_identity:
-    vpbroadcastd         m2, [o(pw_4096)]
-    pmulhrsw             m0, m2
-    pmulhrsw             m1, m2
-.pass2_identity_end:
     test               eobd, 0x300
     jz .pass2_end
     test               eobd, 0x200
@@ -986,6 +978,11 @@ ALIGN function_align
 .dpcm_end:
     paddw                m0, m2
     paddw                m1, m3
+    jmp .pass2_end
+.pass2_identity:
+    vpbroadcastd         m2, [o(pw_4096)]
+    pmulhrsw             m0, m2
+    pmulhrsw             m1, m2
 .pass2_end:
     lea                  r6, [dstq+dsq*2]
     movd                 m2, [dstq+dsq*0]
@@ -1131,54 +1128,14 @@ ALIGN function_align
     vpbroadcastd         m4, [o(pw_181x32)]
     lea                  r6, [dsq*3]
     pxor               xm10, xm10
-    test               eobd, 0x100
-    jnz .hdpcm
     pmulhrsw            xm0, xm4
     pmulhrsw            xm1, xm4
-    test               eobd, 0x200
-    jnz .vdpcm
     call .write_4x4
     pmulhrsw            xm0, xm4, xm2
     pmulhrsw            xm1, xm4, xm3
     call .write_4x4
     jmp m(inv_txfm_add_8x4_8bpc).pass2_end3
-.hdpcm:
-    vinserti128          m0, xm2, 1
-    vinserti128          m1, xm3, 1
-    pmulhrsw             m0, m4
-    pmulhrsw             m1, m4
-    call .write_4x8_hdpcm
-    jmp m(inv_txfm_add_8x4_8bpc).pass2_end3
-.vdpcm:
-    pmulhrsw            xm2, xm4
-    pmulhrsw            xm3, xm4
-    punpcklqdq          xm4, xm10, xm0
-    paddw               xm1, xm0
-    shufpd              xm5, xm0, xm1, 0x01
-    paddw               xm2, xm1
-    paddw               xm0, xm4
-    shufpd              xm4, xm1, xm2, 0x01
-    paddw               xm3, xm2
-    paddw               xm1, xm5
-    shufpd              xm5, xm2, xm3, 0x01
-    call .write_4x4
-    paddw               xm0, xm2, xm4
-    paddw               xm1, xm3, xm5
-    call .write_4x4
-    jmp m(inv_txfm_add_8x4_8bpc).pass2_end3
 ALIGN function_align
-.write_4x8_hdpcm:
-    psllq                m8, m0, 16
-    psllq                m9, m1, 16
-    paddw                m0, m8
-    paddw                m1, m9
-    psllq                m8, m0, 32
-    psllq                m9, m1, 32
-    paddw                m0, m8
-    paddw                m1, m9
-    call .write_4x4
-    vextracti128        xm0, m0, 1
-    vextracti128        xm1, m1, 1
 .write_4x4:
     movd                xm8, [dstq+dsq*0]
     pinsrd              xm8, [dstq+dsq*1], 1
@@ -1186,8 +1143,8 @@ ALIGN function_align
     pinsrd              xm9, [dstq+r6   ], 1
     punpcklbw           xm8, xm10
     punpcklbw           xm9, xm10
-    paddsw              xm8, xm0
-    paddsw              xm9, xm1
+    paddw               xm8, xm0
+    paddw               xm9, xm1
 .write_4x4_end:
     packuswb            xm8, xm9
     movd       [dstq+dsq*0], xm8
@@ -1303,26 +1260,6 @@ INV_TXFM_FN 8, 4
     mova         [cfq+32*1], m10
     RET
 ALIGN function_align
-.write_8x4_hdpcm_start:
-    lea                  r6, [dsq*3]
-    pxor                m10, m10
-.write_8x4_hdpcm_vpermq:
-    vpermq               m0, m0, q3120
-    vpermq               m1, m1, q3120
-.write_8x4_hdpcm:
-    pslldq               m8, m0, 2
-    pslldq               m9, m1, 2
-    paddw                m0, m8
-    paddw                m1, m9
-    pslldq               m8, m0, 4
-    pslldq               m9, m1, 4
-    paddw                m0, m8
-    paddw                m1, m9
-    punpcklqdq           m8, m10, m0
-    punpcklqdq           m9, m10, m1
-    paddw                m0, m8
-    paddw                m1, m9
-    jmp .write_8x4
 .write_8x4_start:
     lea                  r6, [dsq*3]
     pxor                m10, m10
@@ -1338,8 +1275,8 @@ ALIGN function_align
     vpblendd             m9, m11, 0x30
     punpcklbw            m8, m10
     punpcklbw            m9, m10
-    paddsw               m0, m8
-    paddsw               m1, m9
+    paddw                m0, m8
+    paddw                m1, m9
     packuswb             m0, m1
     vextracti128        xm1, m0, 1
     movq       [dstq+dsq*0], xm0
@@ -1370,19 +1307,6 @@ ALIGN function_align
     vpbroadcastd         m2, [o(pw_4096)]
     pmulhrsw             m0, m2
     pmulhrsw             m1, m2
-    test               eobd, 0x300
-    jz .pass2_end
-    test               eobd, 0x200
-    jnz .vdpcm
-.hdpcm:
-    call .write_8x4_hdpcm_start
-    jmp .pass2_end3
-.vdpcm:
-    pslldq               m2, m0, 8
-    paddw                m1, m0
-    shufpd               m3, m0, m1, 0x05
-    paddw                m0, m2
-    paddw                m1, m3
     jmp .pass2_end
 
 .pass1_flipddt:
@@ -1533,34 +1457,8 @@ ALIGN function_align
 .pass2_identity:
     vpbroadcastd         m4, [o(pw_181x16)]
     REPX   {pmulhrsw x, m4}, m0, m1, m2, m3
-    test               eobd, 0x300
-    jz .pass2_end
-    lea                  r6, [dsq*3]
-    pxor                m10, m10
-    test               eobd, 0x200
-    jnz .vdpcm
-.hdpcm:
-    call m(inv_txfm_add_8x4_8bpc).write_8x4_hdpcm_vpermq
-    vpermq               m0, m2, q3120
-    vpermq               m1, m3, q3120
-    call m(inv_txfm_add_8x4_8bpc).write_8x4_hdpcm
-    jmp .pass2_end2
-.vdpcm:
-    call .write_8x8_vdpcm
-    jmp .pass2_end2
+    jmp .pass2_end
 ALIGN function_align
-.write_8x8_vdpcm:
-    pslldq               m8, m0, 8
-    paddw                m1, m0
-    shufpd               m9, m0, m1, 0x05
-    paddw                m2, m1
-    paddw                m0, m8
-    shufpd               m8, m1, m2, 0x05
-    paddw                m3, m2
-    paddw                m1, m9
-    shufpd               m9, m2, m3, 0x05
-    paddw                m2, m8
-    paddw                m3, m9
 .write_8x8:
     call m(inv_txfm_add_8x4_8bpc).write_8x4_vpermq
     vpermq               m0, m2, q3120
@@ -1864,39 +1762,13 @@ ALIGN function_align
     pxor                m10, m10
     pmulhrsw             m0, m4
     pmulhrsw             m1, m4
-    test               eobd, 0x80000100
+    test               eobd, eobd
     jl .pass2_identity_fast
     pmulhrsw             m2, m4
     pmulhrsw             m3, m4
-    jnz .hdpcm
-    test               eobd, 0x200
-    jnz .vdpcm
     call .write_4x16
     jmp m(inv_txfm_add_16x4_8bpc).pass2_end2
-.hdpcm:
-    call .write_4x16_hdpcm
-    jmp m(inv_txfm_add_16x4_8bpc).pass2_end2
-.vdpcm:
-    call .write_4x16_vdpcm
-    jmp m(inv_txfm_add_16x4_8bpc).pass2_end2
 ALIGN function_align
-.write_4x16_hdpcm:
-    psllq                m8, m0, 16
-    psllq                m9, m1, 16
-    paddw                m0, m8
-    paddw                m1, m9
-    psllq                m8, m0, 32
-    psllq                m9, m1, 32
-    paddw                m0, m8
-    paddw                m1, m9
-    psllq                m8, m2, 16
-    psllq                m9, m3, 16
-    paddw                m2, m8
-    paddw                m3, m9
-    psllq                m8, m2, 32
-    psllq                m9, m3, 32
-    paddw                m2, m8
-    paddw                m3, m9
 .write_4x16:
     call .write_4x8
     vextracti128        xm0, m0, 1
@@ -1911,29 +1783,9 @@ ALIGN function_align
     pinsrd              xm9, [dstq+r6   ], 1
     pmovzxbw            xm8, xm8
     pmovzxbw            xm9, xm9
-    paddsw              xm8, xm2
-    paddsw              xm9, xm3
+    paddw               xm8, xm2
+    paddw               xm9, xm3
     jmp m(inv_txfm_add_4x8_8bpc).write_4x4_end
-.write_4x16_vdpcm:
-    pslldq               m8, m0, 8
-    paddsw               m1, m0
-    shufpd               m9, m0, m1, 0x05
-    paddsw               m2, m1
-    paddsw               m0, m8
-    shufpd               m8, m1, m2, 0x05
-    paddsw               m3, m2
-    paddsw               m1, m9
-    shufpd               m9, m2, m3, 0x05
-    paddsw               m2, m8
-    paddsw               m3, m9
-    call .write_4x8
-    punpckhqdq          xm8, xm3, xm3
-    vextracti128        xm0, m0, 1
-    vextracti128        xm1, m1, 1
-    vextracti128        xm2, m2, 1
-    vextracti128        xm3, m3, 1
-    REPX    {paddsw x, xm8}, xm0, xm1, xm2, xm3
-    jmp .write_4x8
 
 .pass1_dst_fast:
     vbroadcasti128       m0, [cfq+32*0]
@@ -2149,30 +2001,11 @@ INV_TXFM_FN 16, 4
     REPX {mova [cfq+32*x], m10}, 0, 1, 2, 3
     RET
 ALIGN function_align
-.write_16x2_hdpcm:
-    pslldq               m8, m0, 2
-    pslldq               m9, m1, 2
-    paddw                m0, m8
-    paddw                m1, m9
-    pslldq               m8, m0, 4
-    pslldq               m9, m1, 4
-    paddw                m0, m8
-    paddw                m1, m9
-    pslldq               m8, m0, 8
-    pslldq               m9, m1, 8
-    paddw                m0, m8
-    paddw                m1, m9
-    pshufhw             xm8, xm0, q3333
-    pshufhw             xm9, xm1, q3333
-    vpermq               m8, m8, q1133
-    vpermq               m9, m9, q1133
-    paddsw               m0, m8
-    paddsw               m1, m9
 .write_16x2:
     pmovzxbw             m8, [dstq+dsq*0]
     pmovzxbw             m9, [dstq+dsq*1]
-    paddsw               m8, m0
-    paddsw               m9, m1
+    paddw                m8, m0
+    paddw                m9, m1
     packuswb             m8, m9
     vpermq               m8, m8, q3120
     movu         [dstq+dsq*0], xm8
@@ -2219,24 +2052,7 @@ ALIGN function_align
     vpbroadcastd         m4, [o(pw_1024)]
     pmulhrsw             m0, m4
     pmulhrsw             m1, m4
-    test               eobd, 0x300
-    jz .pass2_dst_end
-    test               eobd, 0x200
-    jnz .vdpcm
-.hdpcm:
-    call .write_16x2_hdpcm
-    pmulhrsw             m0, m4, m2
-    pmulhrsw             m1, m4, m3
-    call .write_16x2_hdpcm
-    jmp .pass2_end2
-.vdpcm:
-    pmulhrsw             m2, m4
-    pmulhrsw             m3, m4
-    paddw                m1, m0
-    call .write_16x2
-    paddw                m0, m2, m1
-    paddw                m1, m3, m0
-    jmp .pass2_end
+    jmp .pass2_dst_end
 
 .pass1_flipddt:
     lea                  r3, [o(flipddt16_mat+32*6)]
@@ -2685,59 +2501,15 @@ ALIGN function_align
     REPX   {pmulhrsw x, m8}, m0, m1, m2, m3
     lea                  r6, [dsq*3]
     pxor                m10, m10
-    test               eobd, 0x80000100
+    test               eobd, eobd
     jl .pass2_identity_fast
     REPX   {pmulhrsw x, m8}, m4, m5, m6, m7
-    jnz .hdpcm
-    test               eobd, 0x200
-    jnz .vdpcm
     call .write_8x16
-    jmp m(inv_txfm_add_16x8_8bpc).pass2_end3
-.hdpcm:
-    call .write_8x16_hdpcm
-    jmp m(inv_txfm_add_16x8_8bpc).pass2_end3
-.vdpcm:
-    call .write_8x16_vdpcm
     jmp m(inv_txfm_add_16x8_8bpc).pass2_end3
 .pass2_identity_fast:
     call m(inv_txfm_add_8x8_8bpc).write_8x8
     jmp m(inv_txfm_add_16x8_8bpc).pass2_end3
 ALIGN function_align
-.write_8x16_hdpcm:
-    call m(inv_txfm_add_8x4_8bpc).write_8x4_hdpcm_vpermq
-    vpermq               m0, m2, q3120
-    vpermq               m1, m3, q3120
-    call m(inv_txfm_add_8x4_8bpc).write_8x4_hdpcm
-    vpermq               m0, m4, q3120
-    vpermq               m1, m5, q3120
-    call m(inv_txfm_add_8x4_8bpc).write_8x4_hdpcm
-    vpermq               m0, m6, q3120
-    vpermq               m1, m7, q3120
-    jmp m(inv_txfm_add_8x4_8bpc).write_8x4_hdpcm
-.write_8x16_vdpcm:
-    punpcklqdq           m8, m10, m0
-    paddsw               m1, m0
-    shufpd               m9, m0, m1, 0x05
-    paddsw               m2, m1
-    paddsw               m0, m8
-    shufpd               m8, m1, m2, 0x05
-    paddsw               m3, m2
-    paddsw               m1, m9
-    shufpd               m9, m2, m3, 0x05
-    paddsw               m4, m3
-    paddsw               m2, m8
-    shufpd               m8, m3, m4, 0x05
-    paddsw               m5, m4
-    paddsw               m3, m9
-    shufpd               m9, m4, m5, 0x05
-    paddsw               m6, m5
-    paddsw               m4, m8
-    shufpd               m8, m5, m6, 0x05
-    paddsw               m7, m6
-    paddsw               m5, m9
-    shufpd               m9, m6, m7, 0x05
-    paddsw               m6, m8
-    paddsw               m7, m9
 .write_8x16:
     call m(inv_txfm_add_8x8_8bpc).write_8x8
     vpermq               m0, m4, q3120
@@ -3101,17 +2873,7 @@ ALIGN function_align
     jmp                tx2q
 .pass2_identity:
     vpbroadcastd        m11, [o(pw_181x16)]
-    test               eobd, 0x100
-    jnz .hdpcm
-    test               eobd, 0x200
-    jnz .vdpcm
     call .write_16x8_rnd
-    jmp .pass2_end2
-.hdpcm:
-    call .write_16x8_rnd_hdpcm
-    jmp .pass2_end2
-.vdpcm:
-    call .write_16x8_rnd_vdpcm
     jmp .pass2_end2
 
 .pass1_dst_fast:
@@ -3278,49 +3040,6 @@ ALIGN function_align
     call m(inv_txfm_add_16x4_8bpc).write_16x2
     pmulhrsw             m0, m11, [cfq+32*2]
     pmulhrsw             m1, m11, [cfq+32*3]
-    jmp m(inv_txfm_add_16x4_8bpc).write_16x2
-ALIGN function_align
-.write_16x8_rnd_hdpcm:
-    pmulhrsw             m0, m11
-    pmulhrsw             m1, m11
-    call m(inv_txfm_add_16x4_8bpc).write_16x2_hdpcm
-    pmulhrsw             m0, m11, m2
-    pmulhrsw             m1, m11, m3
-    call m(inv_txfm_add_16x4_8bpc).write_16x2_hdpcm
-    pmulhrsw             m0, m11, m4
-    pmulhrsw             m1, m11, m5
-    call m(inv_txfm_add_16x4_8bpc).write_16x2_hdpcm
-    pmulhrsw             m0, m11, m6
-    pmulhrsw             m1, m11, m7
-    jmp m(inv_txfm_add_16x4_8bpc).write_16x2_hdpcm
-ALIGN function_align
-.write_16x8_rnd_hdpcm2:
-    pmulhrsw             m0, m11, [cfq-32*4]
-    pmulhrsw             m1, m11, [cfq-32*3]
-    call m(inv_txfm_add_16x4_8bpc).write_16x2_hdpcm
-    pmulhrsw             m0, m11, [cfq-32*2]
-    pmulhrsw             m1, m11, [cfq-32*1]
-    call m(inv_txfm_add_16x4_8bpc).write_16x2_hdpcm
-    pmulhrsw             m0, m11, [cfq+32*0]
-    pmulhrsw             m1, m11, [cfq+32*1]
-    call m(inv_txfm_add_16x4_8bpc).write_16x2_hdpcm
-    pmulhrsw             m0, m11, [cfq+32*2]
-    pmulhrsw             m1, m11, [cfq+32*3]
-    jmp m(inv_txfm_add_16x4_8bpc).write_16x2_hdpcm
-ALIGN function_align
-.write_16x8_rnd_vdpcm:
-    REPX  {pmulhrsw x, m11}, m0, m1, m2, m3, m4, m5, m6, m7
-.write_16x8_vdpcm:
-    paddw                m1, m0
-    call m(inv_txfm_add_16x4_8bpc).write_16x2
-    paddw                m0, m2, m1
-    paddw                m1, m3, m0
-    call m(inv_txfm_add_16x4_8bpc).write_16x2
-    paddw                m0, m4, m1
-    paddw                m1, m5, m0
-    call m(inv_txfm_add_16x4_8bpc).write_16x2
-    paddw                m0, m6, m1
-    paddw                m1, m7, m0
     jmp m(inv_txfm_add_16x4_8bpc).write_16x2
 
 ; At the start of pass2 rows 0-7 are stored in m0-m7 and rows 8-15 in cfq
@@ -3916,29 +3635,8 @@ ALIGN function_align
     jmp                tx2q
 .pass2_identity:
     vpbroadcastd        m11, [o(pw_1024)]
-    test               eobd, 0x100
-    jnz .hdpcm
-    test               eobd, 0x200
-    jnz .vdpcm
     call m(inv_txfm_add_16x8_8bpc).write_16x8_rnd
     call m(inv_txfm_add_16x8_8bpc).write_16x8_rnd2
-    jmp .pass2_end2
-.hdpcm:
-    call m(inv_txfm_add_16x8_8bpc).write_16x8_rnd_hdpcm
-    call m(inv_txfm_add_16x8_8bpc).write_16x8_rnd_hdpcm2
-    jmp .pass2_end2
-.vdpcm:
-    call m(inv_txfm_add_16x8_8bpc).write_16x8_rnd_vdpcm
-    pmulhrsw             m0, m11, [cfq-32*4]
-    paddw                m0, m1
-    pmulhrsw             m1, m11, [cfq-32*3]
-    pmulhrsw             m2, m11, [cfq-32*2]
-    pmulhrsw             m3, m11, [cfq-32*1]
-    pmulhrsw             m4, m11, [cfq+32*0]
-    pmulhrsw             m5, m11, [cfq+32*1]
-    pmulhrsw             m6, m11, [cfq+32*2]
-    pmulhrsw             m7, m11, [cfq+32*3]
-    call m(inv_txfm_add_16x8_8bpc).write_16x8_vdpcm
     jmp .pass2_end2
 
 .pass1_dst_fast:
@@ -4562,10 +4260,6 @@ ALIGN function_align
     REPX  {pmulhrsw x, m12}, m0, m1, m2, m3
     lea                  r6, [dsq*3]
     pxor                m10, m10
-    test               eobd, 0x100
-    jnz .hdpcm
-    test               eobd, 0x200
-    jnz .vdpcm
     call m(inv_txfm_add_4x16_8bpc).write_4x16
     test               eobd, eobd
     jl m(inv_txfm_add_16x8_8bpc).pass2_end2
@@ -4574,24 +4268,6 @@ ALIGN function_align
     pmulhrsw             m2, m12, m6
     pmulhrsw             m3, m12, m7
     call m(inv_txfm_add_4x16_8bpc).write_4x16
-    jmp m(inv_txfm_add_16x8_8bpc).pass2_end2
-.hdpcm:
-    call m(inv_txfm_add_4x16_8bpc).write_4x16_hdpcm
-    pmulhrsw             m0, m12, m4
-    pmulhrsw             m1, m12, m5
-    pmulhrsw             m2, m12, m6
-    pmulhrsw             m3, m12, m7
-    call m(inv_txfm_add_4x16_8bpc).write_4x16_hdpcm
-    jmp m(inv_txfm_add_16x8_8bpc).pass2_end2
-.vdpcm:
-    call m(inv_txfm_add_4x16_8bpc).write_4x16_vdpcm
-    pmulhrsw             m4, m12
-    pmulhrsw             m1, m12, m5
-    psrldq              xm0, xm3, 8
-    pmulhrsw             m2, m12, m6
-    pmulhrsw             m3, m12, m7
-    paddsw               m0, m4
-    call m(inv_txfm_add_4x16_8bpc).write_4x16_vdpcm
     jmp m(inv_txfm_add_16x8_8bpc).pass2_end2
 
 .pass1_flipadst:
@@ -4916,10 +4592,6 @@ INV_TXFM_FN 32, 4
     vpbroadcastd        m12, [o(pw_2048)]
     pxor                m10, m10
     REPX  {pmulhrsw x, m12}, m0, m4, m1, m5
-    test               eobd, 0x100
-    jnz .hdpcm
-    test               eobd, 0x200
-    jnz .vdpcm
 .pass2_identity2:
     call .write_32x2
     pmulhrsw             m0, m12, m2
@@ -4928,83 +4600,20 @@ INV_TXFM_FN 32, 4
     pmulhrsw             m5, m12, m7
     call .write_32x2
     jmp m(inv_txfm_add_16x8_8bpc).pass2_end3
-.hdpcm:
-    call .write_32x2_hdpcm
-    pmulhrsw             m0, m12, m2
-    pmulhrsw             m1, m12, m3
-    pmulhrsw             m4, m12, m6
-    pmulhrsw             m5, m12, m7
-    call .write_32x2_hdpcm2
-    jmp m(inv_txfm_add_16x8_8bpc).pass2_end3
-.vdpcm:
-    paddw                m1, m0
-    paddw                m5, m4
-    call .write_32x2
-    pmulhrsw             m0, m12, m2
-    pmulhrsw             m4, m12, m6
-    pmulhrsw             m2, m12, m3
-    pmulhrsw             m3, m12, m7
-    call .write_32x2_vdpcm2
-    jmp m(inv_txfm_add_16x8_8bpc).pass2_end3
 ALIGN function_align
-.write_32x2_hdpcm:
-    vpbroadcastd        m11, [o(pb_14_15)]
-.write_32x2_hdpcm2:
-    pslldq               m8, m0, 2
-    pslldq               m9, m1, 2
-    paddw                m0, m8
-    pslldq               m8, m4, 2
-    paddw                m1, m9
-    pslldq               m9, m5, 2
-    paddw                m4, m8
-    pslldq               m8, m0, 4
-    paddw                m5, m9
-    pslldq               m9, m1, 4
-    paddw                m0, m8
-    pslldq               m8, m4, 4
-    paddw                m1, m9
-    pslldq               m9, m5, 4
-    paddw                m4, m8
-    punpcklqdq           m8, m10, m0
-    paddw                m5, m9
-    punpcklqdq           m9, m10, m1
-    paddw                m0, m8
-    punpcklqdq           m8, m10, m4
-    paddw                m1, m9
-    punpcklqdq           m9, m10, m5
-    paddw                m4, m8
-    pshufb               m8, m0, m11
-    paddw                m5, m9
-    pshufb               m9, m1, m11
-    paddsw               m4, m8
-    paddsw               m5, m9
-    pshufb              xm8, xm4, xm11
-    pshufb              xm9, xm5, xm11
-    vinserti128          m8, m10, xm8, 1
-    vinserti128          m9, m10, xm9, 1
-    paddsw               m0, m8
-    paddsw               m4, m8
-    paddsw               m1, m9
-    paddsw               m5, m9
-    jmp .write_32x2
-.write_32x2_vdpcm2:
-    paddsw               m0, m1
-    paddsw               m4, m5
-    paddsw               m1, m0, m2
-    paddsw               m5, m4, m3
 .write_32x2:
     movu                 m9, [dstq+dsq*0]
     punpcklbw            m8, m9, m10
     punpckhbw            m9, m10
-    paddsw               m8, m0
-    paddsw               m9, m4
+    paddw                m8, m0
+    paddw                m9, m4
     packuswb             m8, m9
     movu                 m9, [dstq+dsq*1]
     movu       [dstq+dsq*0], m8
     punpcklbw            m8, m9, m10
     punpckhbw            m9, m10
-    paddsw               m8, m1
-    paddsw               m9, m5
+    paddw                m8, m1
+    paddw                m9, m5
     packuswb             m8, m9
     movu       [dstq+dsq*1], m8
     lea                dstq, [dstq+dsq*2]
@@ -5478,27 +5087,11 @@ ALIGN function_align
     REPX  {pmulhrsw x, m12}, m0, m1, m2, m3, m4, m5, m6, m7
     lea                  r6, [dsq*3]
     pxor                m10, m10
-    test               eobd, 0x100
-    jnz .hdpcm
-    test               eobd, 0x200
-    jnz .vdpcm
     call m(inv_txfm_add_8x16_8bpc).write_8x16
     test               eobd, eobd
     jl m(inv_txfm_add_32x8_8bpc).pass2_end
     call .pass2_identity_load_round_bottomhalf
     call m(inv_txfm_add_8x16_8bpc).write_8x16
-    jmp m(inv_txfm_add_32x8_8bpc).pass2_end
-.hdpcm:
-    call m(inv_txfm_add_8x16_8bpc).write_8x16_hdpcm
-    call .pass2_identity_load_round_bottomhalf
-    call m(inv_txfm_add_8x16_8bpc).write_8x16_hdpcm
-    jmp m(inv_txfm_add_32x8_8bpc).pass2_end
-.vdpcm:
-    call m(inv_txfm_add_8x16_8bpc).write_8x16_vdpcm
-    punpckhqdq           m8, m7, m10
-    call .pass2_identity_load_round_bottomhalf
-    paddsw               m0, m8
-    call m(inv_txfm_add_8x16_8bpc).write_8x16_vdpcm
     jmp m(inv_txfm_add_32x8_8bpc).pass2_end
 .pass2_identity_load_round_bottomhalf:
     lea                  r3, [cfq+32*8]
@@ -5927,11 +5520,6 @@ INV_TXFM_FN 32, 8
     pmulhrsw             m0, m12, [cfq-32*4]
     pmulhrsw             m5, m12, m1
     pmulhrsw             m1, m12, [cfq-32*3]
-    test               eobd, 0x100
-    jnz .hdpcm
-    test               eobd, 0x200
-    jnz .vdpcm
-.pass2_identity2:
     call m(inv_txfm_add_32x4_8bpc).write_32x2
     pmulhrsw             m0, m12, [cfq-32*2]
     pmulhrsw             m4, m12, m2
@@ -5948,44 +5536,6 @@ INV_TXFM_FN 32, 8
     pmulhrsw             m1, m12, [r3 -32*1]
     pmulhrsw             m5, m12, m7
     call m(inv_txfm_add_32x4_8bpc).write_32x2
-    jmp .pass2_end
-.hdpcm:
-    call m(inv_txfm_add_32x4_8bpc).write_32x2_hdpcm
-    pmulhrsw             m0, m12, [cfq-32*2]
-    pmulhrsw             m4, m12, m2
-    pmulhrsw             m1, m12, [cfq-32*1]
-    pmulhrsw             m5, m12, m3
-    call m(inv_txfm_add_32x4_8bpc).write_32x2_hdpcm2
-    pmulhrsw             m0, m12, [r3 -32*4]
-    pmulhrsw             m4, m12, [cfq+32*0]
-    pmulhrsw             m1, m12, [r3 -32*3]
-    pmulhrsw             m5, m12, [cfq+32*1]
-    call m(inv_txfm_add_32x4_8bpc).write_32x2_hdpcm2
-    pmulhrsw             m0, m12, [r3 -32*2]
-    pmulhrsw             m4, m12, m6
-    pmulhrsw             m1, m12, [r3 -32*1]
-    pmulhrsw             m5, m12, m7
-    call m(inv_txfm_add_32x4_8bpc).write_32x2_hdpcm2
-    jmp .pass2_end
-.vdpcm:
-    paddw                m1, m0
-    paddw                m5, m4
-    call m(inv_txfm_add_32x4_8bpc).write_32x2
-    pmulhrsw             m0, m12, [cfq-32*2]
-    pmulhrsw             m4, m12, m2
-    pmulhrsw             m2, m12, [cfq-32*1]
-    pmulhrsw             m3, m12, m3
-    call m(inv_txfm_add_32x4_8bpc).write_32x2_vdpcm2
-    pmulhrsw             m0, m12, [r3 -32*4]
-    pmulhrsw             m4, m12, [cfq+32*0]
-    pmulhrsw             m2, m12, [r3 -32*3]
-    pmulhrsw             m3, m12, [cfq+32*1]
-    call m(inv_txfm_add_32x4_8bpc).write_32x2_vdpcm2
-    pmulhrsw             m0, m12, [r3 -32*2]
-    pmulhrsw             m4, m12, m6
-    pmulhrsw             m2, m12, [r3 -32*1]
-    pmulhrsw             m3, m12, m7
-    call m(inv_txfm_add_32x4_8bpc).write_32x2_vdpcm2
     jmp .pass2_end
 ALIGN function_align
 .pass1_identity_main:
@@ -6603,10 +6153,6 @@ ALIGN function_align
 .pass2_identity:
     vpbroadcastd        m11, [o(pw_181x16)]
     lea                  r5, [cfq+64*14]
-    test               eobd, 0x100
-    jnz .hdpcm
-    test               eobd, 0x200
-    jnz .vdpcm
 .pass2_identity_regular:
     mov                  r3, -64*16
 .pass2_identity_loop:
@@ -6618,34 +6164,6 @@ ALIGN function_align
     add                  r5, 32
     add                eobd, 0x80000000
     jnc .pass2_identity_regular
-    jmp m(inv_txfm_add_32x16_8bpc).pass2_end
-.hdpcm:
-    mov                  r3, -64*16
-.hdpcm_loop:
-    pmulhrsw             m0, m11, [r5+r3+64*0]
-    pmulhrsw             m1, m11, [r5+r3+64*1]
-    call m(inv_txfm_add_16x4_8bpc).write_16x2_hdpcm
-    add                  r3, 64*2
-    jl .hdpcm_loop
-    add                  r5, 32
-    add                eobd, 0x80000000
-    jnc .hdpcm
-    jmp m(inv_txfm_add_32x16_8bpc).pass2_end
-.vdpcm:
-    pxor                 m1, m1
-.vdpcm2:
-    mov                  r3, -64*16
-.vdpcm_loop:
-    pmulhrsw             m0, m11, [r5+r3+64*0]
-    paddsw               m0, m1
-    pmulhrsw             m1, m11, [r5+r3+64*1]
-    paddsw               m1, m0
-    call m(inv_txfm_add_16x4_8bpc).write_16x2
-    add                  r3, 64*2
-    jl .vdpcm_loop
-    add                  r5, 32
-    add                eobd, 0x80000000
-    jnc .vdpcm2
     jmp m(inv_txfm_add_32x16_8bpc).pass2_end
 ALIGN function_align
 .pass1_identity_main:
@@ -7265,10 +6783,6 @@ ALIGN function_align
     vpbroadcastd        m12, [o(pw_2048)]
     mov                  r3, cfq
     pxor                m10, m10
-    test               eobd, 0x100
-    jnz .hdpcm
-    test               eobd, 0x200
-    jnz .vdpcm
 .pass2_identity_regular:
     mov                  r6, -32*6
 .pass2_identity_regular_loop:
@@ -7282,39 +6796,6 @@ ALIGN function_align
     add                  r3, 32*16
     add                eobd, 0x80000000
     jnc .pass2_identity_regular
-    jmp .pass2_end
-.hdpcm:
-    vpbroadcastd        m11, [o(pb_14_15)]
-.hdpcm2:
-    mov                  r6, -32*6
-.hdpcm_loop:
-    pmulhrsw             m0, m12, [r3+r6+32* 2]
-    pmulhrsw             m4, m12, [r3+r6+32*10]
-    pmulhrsw             m1, m12, [r3+r6+32* 3]
-    pmulhrsw             m5, m12, [r3+r6+32*11]
-    call m(inv_txfm_add_32x4_8bpc).write_32x2_hdpcm2
-    add                  r6, 32*2
-    jle .hdpcm_loop
-    add                  r3, 32*16
-    add                eobd, 0x80000000
-    jnc .hdpcm2
-    jmp .pass2_end
-.vdpcm:
-    pxor                 m1, m1
-    pxor                 m5, m5
-.vdpcm2:
-    mov                  r6, -32*6
-.vdpcm_loop:
-    pmulhrsw             m0, m12, [r3+r6+32* 2]
-    pmulhrsw             m4, m12, [r3+r6+32*10]
-    pmulhrsw             m2, m12, [r3+r6+32* 3]
-    pmulhrsw             m3, m12, [r3+r6+32*11]
-    call m(inv_txfm_add_32x4_8bpc).write_32x2_vdpcm2
-    add                  r6, 32*2
-    jle .vdpcm_loop
-    add                  r3, 32*16
-    add                eobd, 0x80000000
-    jnc .vdpcm2
     jmp .pass2_end
 ALIGN function_align
 .pass1_identity_main:
@@ -8086,10 +7567,6 @@ ALIGN function_align
     jge .identity_loop
     pxor                m10, m10
     mov                  r3, -16*4
-    test               eobd, 0x100
-    jnz .hdpcm
-    test               eobd, 0x200
-    jnz .vdpcm
 .identity_write:
     lea                  r6, [r3-64*6]
 .identity_write_loop:
@@ -8106,49 +7583,6 @@ ALIGN function_align
     jl .identity_write_loop
     add                  r3, 16
     jl .identity_write
-    jmp .end
-.hdpcm:
-    vpbroadcastd        m11, [o(pb_14_15)]
-.hdpcm2:
-    lea                  r6, [r3-64*6]
-.hdpcm_loop:
-    mova                xm0, [cfq+r6+64* 5]
-    vinserti128          m0, [cfq+r6+64*21], 1
-    mova                xm4, [cfq+r6+64*13]
-    vinserti128          m4, [cfq+r6+64*29], 1
-    mova                xm1, [cfq+r6+64* 6]
-    vinserti128          m1, [cfq+r6+64*22], 1
-    mova                xm5, [cfq+r6+64*14]
-    vinserti128          m5, [cfq+r6+64*30], 1
-    call m(inv_txfm_add_32x4_8bpc).write_32x2_hdpcm2
-    add                  r6, 64*2
-    jl .hdpcm_loop
-    add                  r3, 16
-    jl .hdpcm2
-    jmp .end
-.vdpcm:
-    pxor                 m1, m1
-    pxor                 m5, m5
-.vdpcm2:
-    lea                  r6, [r3-64*6]
-.vdpcm_loop:
-    mova                xm0, [cfq+r6+64* 5]
-    vinserti128          m0, [cfq+r6+64*21], 1
-    mova                xm4, [cfq+r6+64*13]
-    vinserti128          m4, [cfq+r6+64*29], 1
-    paddsw               m0, m1
-    mova                xm1, [cfq+r6+64* 6]
-    vinserti128          m1, [cfq+r6+64*22], 1
-    paddsw               m4, m5
-    mova                xm5, [cfq+r6+64*14]
-    vinserti128          m5, [cfq+r6+64*30], 1
-    paddsw               m1, m0
-    paddsw               m5, m4
-    call m(inv_txfm_add_32x4_8bpc).write_32x2
-    add                  r6, 64*2
-    jl .vdpcm_loop
-    add                  r3, 16
-    jl .vdpcm2
     jmp .end
 
 INV_TXFM_FN 4, 64
