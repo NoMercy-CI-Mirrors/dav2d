@@ -1752,28 +1752,27 @@ static void mc(Dav2dTaskContext *const t,
 static void mc_opfl(Dav2dTaskContext *const t,
                     int16_t *const dst16, const ptrdiff_t dst_stride,
                     const int bw4, const int bh4, const int bx4, const int by4,
-                    const int pl, const mv mv, const Dav2dThreadPicture *const refp,
+                    const mv mv, const Dav2dThreadPicture *const refp,
                     const enum Dav2dFilterMode filter,
                     const int left, const int right, const int top, const int bottom)
 {
     const Dav2dFrameContext *const f = t->f;
     assert(refp->p.p.w == f->cur.p.p.w && refp->p.p.h == f->cur.p.p.h);
     const int mvx = mv.x, mvy = mv.y;
-    ptrdiff_t ref_stride = refp->p.stride[!!pl];
+    ptrdiff_t ref_stride = refp->p.stride[0];
     const pixel *ref;
     const int mx = mvx & 15, my = mvy & 15;
     const int dx = bx4 * 4 + (mvx >> 4);
     const int dy = by4 * 4 + (mvy >> 4);
     assert(top >= 0 && left >= 0 && left < right && top < bottom &&
-           right <= (f->bw * 4) >> !!pl * f->ss_hor &&
-           bottom <= (f->bh * 4) >> !!pl * f->ss_ver);
+           right <= f->bw * 4 && bottom <= f->bh * 4);
 
     if (dx - !!mx * 3 < left || dy - !!my * 3 < top ||
         dx + bw4 * 4 + !!mx * 4 > right ||
         dy + bh4 * 4 + !!my * 4 > bottom)
     {
         pixel *const emu_edge_buf = bitfn(t->scratch.emu_edge);
-        ref = refp->p.data[pl];
+        ref = refp->p.data[0];
         f->dsp->mc.emu_edge(bw4 * 4 + !!mx * 7, bh4 * 4 + !!my * 7,
                             right - left, bottom - top, dx - !!mx * 3 - left,
                             dy - !!my * 3 - top,
@@ -1783,7 +1782,7 @@ static void mc_opfl(Dav2dTaskContext *const t,
         ref = &emu_edge_buf[192 * !!my * 3 + !!mx * 3];
         ref_stride = 192 * sizeof(pixel);
     } else {
-        ref = ((pixel *) refp->p.data[pl]) + PXSTRIDE(ref_stride) * dy + dx;
+        ref = ((pixel *) refp->p.data[0]) + PXSTRIDE(ref_stride) * dy + dx;
     }
 
     f->dsp->mc.mct[filter](dst16, dst_stride, ref, ref_stride,
@@ -2321,7 +2320,7 @@ static int tip_pred(Dav2dTaskContext *const t,
                 cmv[1].y = cmv[1].y * 2 + dd.d[1].y;
                 for (int i = 0; i < 2; i++)
                     mc_opfl(t, &tmp[i][y * bw4 * 16 + x * 4], bw4 * 4, step, step,
-                            t->bx + x, t->by + y, 0, cmv[i], refp[i], b->filter,
+                            t->bx + x, t->by + y, cmv[i], refp[i], b->filter,
                             iclip(left[i], 0, w - 1),
                             iclip(left[i] + 7 + step * 4, 1, w),
                             iclip(top[i], 0, h - 1),
@@ -2444,7 +2443,7 @@ static int opfl_pred(Dav2dTaskContext *const t,
                             for (int i = 0; i < 2; i++)
                                 mc_opfl(t, &tmp[i][((y + by) * bw4 * 4 + x + bx) * 4],
                                         bw4 * 4, bs, bs, t->bx + x + bx, t->by + y + by,
-                                        0, mv[i], refp[i], b->filter,
+                                        mv[i], refp[i], b->filter,
                                         iclip(left[i], 0, w - 1),
                                         iclip(left[i] + sw4 * 4 + 7, 1, w),
                                         iclip(top[i], 0, h - 1),
@@ -2522,7 +2521,7 @@ static int opfl_pred(Dav2dTaskContext *const t,
                     for (int i = 0; i < 2; i++)
                         mc_opfl(t, &tmp[i][((y + by) * bw4 * 4 + bx) * 4],
                                 bw4 * 4, bs, bs, t->bx + bx, t->by + y + by,
-                                0, mv[i], refp[i], b->filter,
+                                mv[i], refp[i], b->filter,
                                 iclip(left[i] + bx * 4, 0, w - 1),
                                 iclip(left[i] + bx * 4 + 7 + 8, 1, w),
                                 iclip(top[i] + by * 4, 0, h - 1),
@@ -2571,26 +2570,24 @@ static int opfl_pred(Dav2dTaskContext *const t,
     return bacp && have_bacp;
 }
 
-static int rmv_uvpred(Dav2dTaskContext *const t,
-                      pixel *dst, const ptrdiff_t stride, const Av2Block *const b,
-                      const int plane, const int r_step, const int o_step,
-                      const int bw4, const int bh4)
+static void rmv_uvpred(Dav2dTaskContext *const t,
+                       pixel *const dst_uv[2], const ptrdiff_t stride,
+                       const Av2Block *const b, const int r_step, const int o_step,
+                       const int bw4, const int bh4)
 {
     assert(r_step >= o_step);
     const Dav2dFrameContext *const f = t->f;
     const int ss_hor = f->ss_hor, ss_ver = f->ss_ver;
     const int tip = b->ref.ref[0] == TIP_FRAME;
+    assert(b->comp_type == COMP_INTER_AVG || (tip && b->comp_type == COMP_INTER_NONE));
     const union refpair ref = tip ? f->rf.tip.ref : b->ref;
-    int16_t (*const tmp)[64 * 64] = t->scratch.compinter;
+    int16_t *const tmp = t->scratch.compinter[0];
     const int rmv_base = ((t->cby & 31) >> 1) * 16 + ((t->cbx & 31) >> 1);
     union mv (*rmv_line)[2][2] = &t->rmv[rmv_base];
-    ptrdiff_t uvoff = 0;
     const int is_bidir = b->cwp_idx != 16;
 
     uint8_t *const mask = t->scratch.seg_mask;
-    const int bacp = !plane && f->seq_hdr->imp_msk_bld && b->cwp_idx == 8;
-    if (bacp) *mask = DEFERRED_MASK_MARKER;
-    int have_bacp = 0;
+    const int bacp = f->seq_hdr->imp_msk_bld && b->cwp_idx == 8;
 
     const int w = f->bw * 4 >> ss_hor, h = f->bh * 4 >> ss_ver;
     // without vertical subsampling, the 4x4 opfl subblocks of 8x8 blocks are
@@ -2605,6 +2602,25 @@ static int rmv_uvpred(Dav2dTaskContext *const t,
     const int hvtaps = 2 + 2 * (rh4 > 1 + ss_ver);
     const int h4 = imin(bh4, f->bh - t->cby);
     const int w4 = imin(bw4, f->bw - t->cbx);
+    const int tstride = bw4 * 4 >> ss_hor;
+    const int row_h = rh4 * 4 >> ss_ver;
+    const int tsz = tstride * row_h;
+    assert(4 * tsz <= (ptrdiff_t) (sizeof(t->scratch.compinter) / sizeof(int16_t)));
+    const int wsize_x = (4 * rw4 >> ss_hor) + 2 * hhtaps - 1;
+    const int wsize_y = (4 * rh4 >> ss_ver) + 2 * hvtaps - 1;
+    const int sbw = (ow4 >> ss_hor) * 4, sbh = (oh4 >> ss_ver) * 4;
+    const mct_fn mct = f->dsp->mc.mct[b->filter];
+    pixel *dst[2] = { dst_uv[0], dst_uv[1] };
+    const pixel *ref_data[2 /* ref */][2 /* pl */] = { { NULL, NULL }, { NULL, NULL } };
+    ptrdiff_t ref_stride[2] = { 0, 0 };
+    if (is_bidir)
+        for (int i = 0; i < 2; i++) {
+            const Dav2dThreadPicture *const refp = &f->refp[ref.ref[i]];
+            assert(refp->p.p.w == f->cur.p.p.w && refp->p.p.h == f->cur.p.p.h);
+            ref_data[i][0] = refp->p.data[1];
+            ref_data[i][1] = refp->p.data[2];
+            ref_stride[i] = refp->p.stride[1];
+        }
     union mv bmv[2];
     if (!tip) {
         bmv[0] = b->mv[0];
@@ -2612,56 +2628,98 @@ static int rmv_uvpred(Dav2dTaskContext *const t,
         scaleup_8pel_mv_for_chroma(bmv, f->cur.p.p.layout);
     }
     for (int y = 0; y < h4; y += rh4, rmv_line += opfl_8x8 ? 0 : 16 * r_step >> 1) {
+        int have_bacp = 0;
+        if (bacp) *mask = DEFERRED_MASK_MARKER;
         for (int x = 0; x < w4; x += rw4) {
             union mv (*const rmv)[2] = rmv_line[x >> 1];
             if (!is_bidir) {
                 const union mv mv = { .y = rmv[0][0].y >> !ss_ver,
                                       .x = rmv[0][0].x >> !ss_hor };
-                mc(t, &dst[x * 4 >> ss_hor], NULL, stride,
-                   rw4, rh4, t->cbx + x, t->cby + y,
-                   1 + plane, mv, &f->refp[ref.ref[0]], ref.ref[0],
-                   b->filter, 0, f->bw * 4 >> ss_hor, 0, f->bh * 4 >> ss_ver);
+                for (int pl = 0; pl < 2; pl++)
+                    mc(t, &dst[pl][x * 4 >> ss_hor], NULL, stride,
+                       rw4, rh4, t->cbx + x, t->cby + y,
+                       1 + pl, mv, &f->refp[ref.ref[0]], ref.ref[0],
+                       b->filter, 0, f->bw * 4 >> ss_hor, 0, f->bh * 4 >> ss_ver);
                 continue;
             }
             const union mv *const wmv = tip ? rmv[1] : bmv;
-            int top[2], left[2], bottom[2], right[2];
+            const int wx = ((t->cbx + x) * 4 >> ss_hor) + 1 - hhtaps;
+            const int wy = ((t->cby + y) * 4 >> ss_ver) + 1 - hvtaps;
+            int l[2], r[2], u[2], v[2];
             for (int i = 0; i < 2; i++) {
-                top[i] = ((t->cby + y) * 4 >> ss_ver) + (wmv[i].y >> 4);
-                left[i] = ((t->cbx + x) * 4 >> ss_hor) + (wmv[i].x >> 4);
-                bottom[i] = iclip(top[i] + (4 * rh4 >> ss_ver) + hvtaps, 1, h);
-                right[i] = iclip(left[i] + (4 * rw4 >> ss_hor) + hhtaps, 1, w);
-                top[i] = iclip(top[i] + 1 - hvtaps, 0, h - 1);
-                left[i] = iclip(left[i] + 1 - hhtaps, 0, w - 1);
+                const int left = wx + (wmv[i].x >> 4), top = wy + (wmv[i].y >> 4);
+                l[i] = iclip(left, 0, w - 1);
+                r[i] = iclip(left + wsize_x, 1, w);
+                u[i] = iclip(top, 0, h - 1);
+                v[i] = iclip(top + wsize_y, 1, h);
             }
-            ptrdiff_t uvoffi = uvoff;
+            ptrdiff_t uvoffi = 0;
             for (int by = 0; by < rh4; by += oh4) {
+                const int sy = ((t->cby + y + by) >> ss_ver) * 4;
                 for (int bx = 0; bx < rw4; bx += ow4) {
                     union mv (*const rmv)[2] = opfl_8x8 ?
                         t->rmv[rmv_base ^ (y * 16 + x)] :
                         rmv_line[!!by * 16 + ((x + bx) >> 1)];
-                    for (int i = 0; i < 2; i++)
-                        mc_opfl(t, &tmp[i][uvoffi + ((x + bx) * 4 >> ss_hor)], stride,
-                                ow4 >> ss_hor, oh4 >> ss_ver,
-                                (t->cbx + x + bx) >> ss_hor,
-                                (t->cby + y + by) >> ss_ver,
-                                1 + plane, rmv[0][i], &f->refp[ref.ref[i]], b->filter,
-                                left[i], right[i], top[i], bottom[i]);
+                    const int sx = ((t->cbx + x + bx) >> ss_hor) * 4;
+                    int16_t *const d = &tmp[uvoffi + ((x + bx) * 4 >> ss_hor)];
+                    for (int i = 0; i < 2; i++) {
+                        const int mvx = rmv[0][i].x, mvy = rmv[0][i].y;
+                        const int mx = mvx & 15, my = mvy & 15;
+                        const int dx = sx + (mvx >> 4), dy = sy + (mvy >> 4);
+                        const int xl = mx ? 3 : 0, xr = mx ? 4 : 0;
+                        const int yt = my ? 3 : 0, yb = my ? 4 : 0;
+                        const ptrdiff_t rs = ref_stride[i];
+                        if (((dx - xl - l[i]) | (dy - yt - u[i]) |
+                             (r[i] - dx - sbw - xr) | (v[i] - dy - sbh - yb)) < 0)
+                        {
+                            pixel *const emu_edge_buf = bitfn(t->scratch.emu_edge);
+                            for (int pl = 0; pl < 2; pl++) {
+                                f->dsp->mc.emu_edge(sbw + xl + xr, sbh + yt + yb,
+                                                    r[i] - l[i], v[i] - u[i],
+                                                    dx - xl - l[i], dy - yt - u[i],
+                                                    emu_edge_buf, 192 * sizeof(pixel),
+                                                    &ref_data[i][pl][l[i] + u[i] * PXSTRIDE(rs)],
+                                                    rs);
+                                mct(&d[(pl * 2 + i) * tsz], tstride,
+                                    &emu_edge_buf[192 * yt + xl], 192 * sizeof(pixel),
+                                    sbw, sbh, mx, my HIGHBD_CALL_SUFFIX);
+                            }
+                        } else {
+                            for (int pl = 0; pl < 2; pl++)
+                                mct(&d[(pl * 2 + i) * tsz], tstride,
+                                    ref_data[i][pl] + PXSTRIDE(rs) * dy + dx, rs,
+                                    sbw, sbh, mx, my HIGHBD_CALL_SUFFIX);
+                        }
+                    }
                     if (bacp)
-                        have_bacp |= get_mask(f->c, mask, bw4 * 4 >> ss_hor,
+                        have_bacp |= get_mask(f->c, mask, tstride,
                                               t->cbx >> ss_hor, (x + bx) >> ss_hor,
-                                              t->cby >> ss_ver, (y + by) >> ss_ver,
+                                              (t->cby >> ss_ver) + (y >> ss_ver), by >> ss_ver,
                                               rmv[0], 4, 4, ow4 >> ss_hor, oh4 >> ss_ver,
                                               f->bw * 4 >> ss_hor,
-                                              f->bh * 4 >> ss_ver,
-                                              bw4 * bh4 * 16 >> (ss_hor + ss_ver));
+                                              f->bh * 4 >> ss_ver, tsz);
                 }
-                uvoffi += oh4 * 4 * stride >> ss_ver;
+                uvoffi += oh4 * 4 * tstride >> ss_ver;
             }
         }
-        if (dst) dst += rh4 * 4 * PXSTRIDE(stride) >> ss_ver;
-        uvoff += rh4 * 4 * stride >> ss_ver;
+        if (is_bidir) {
+            for (int pl = 0; pl < 2; pl++) {
+                const int16_t *const t0 = &tmp[(pl * 2 + 0) * tsz];
+                const int16_t *const t1 = &tmp[(pl * 2 + 1) * tsz];
+                if (b->cwp_idx != 8)
+                    f->dsp->mc.w_avg(dst[pl], stride, t0, t1, tstride, row_h,
+                                     b->cwp_idx HIGHBD_CALL_SUFFIX);
+                else if (have_bacp)
+                    f->dsp->mc.mask(dst[pl], stride, t0, t1, tstride, row_h,
+                                    mask HIGHBD_CALL_SUFFIX);
+                else
+                    f->dsp->mc.avg(dst[pl], stride, t0, t1, tstride, row_h
+                                   HIGHBD_CALL_SUFFIX);
+            }
+        }
+        dst[0] += rh4 * 4 * PXSTRIDE(stride) >> ss_ver;
+        dst[1] += rh4 * 4 * PXSTRIDE(stride) >> ss_ver;
     }
-    return bacp && have_bacp;
 }
 
 static int recon_b_luma_tx(Dav2dTaskContext *const t, DB_ONLY(const int depth)
@@ -3916,21 +3974,23 @@ chroma: {}
                (b->ref.ref[1] != -1 && imin(bw4, bh4) == 1))
     {
         const Dav2dThreadPicture *const refp = &f->refp[b->ref.ref[0]];
-        for (int pl = 0; pl < 2; pl++) {
+        if (b->ref.ref[0] == TIP_FRAME) {
+            const int opfl = f->seq_hdr->tip_refine_mv &&
+                (f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_REF ||
+                 f->frame_hdr->tip.subpel_filter == DAV2D_FILTER_8TAP_SHARP);
+            const int step = 2 << (f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_OUTPUT ?
+                                   !opfl :
+                                   ((!opfl && imin(bw4, bh4) >= 4) || b->bs == BS_256x256));
+            pixel *const uvdst[2] = { ((pixel *) f->cur.p.data[1]) + uvdstoff,
+                                      ((pixel *) f->cur.p.data[2]) + uvdstoff };
+            rmv_uvpred(t, uvdst, stride, b, step, step, cbw4, cbh4);
+        } else for (int pl = 0; pl < 2; pl++) {
             pixel *const dst = ((pixel *) f->cur.p.data[1 + pl]) + uvdstoff;
-            if (b->ref.ref[0] == TIP_FRAME) {
-                const int opfl = f->seq_hdr->tip_refine_mv &&
-                    (f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_REF ||
-                     f->frame_hdr->tip.subpel_filter == DAV2D_FILTER_8TAP_SHARP);
-                const int step = 2 << (f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_OUTPUT ?
-                                       !opfl :
-                                       ((!opfl && imin(bw4, bh4) >= 4) || b->bs == BS_256x256));
-                rmv_uvpred(t, dst, stride, b, pl, step, step, cbw4, cbh4);
-            } else if (!f->frame_hdr->force_integer_mv &&
-                       ((b->inter_mode == GLOBALMV && imin(bw4, bh4) > 1 &&
-                         f->gmv_warp_allowed[b->ref.ref[0]]) ||
-                        (b->motion_mode >= MM_WARP_CAUSAL &&
-                         t->warpmv[0].type > DAV2D_WM_TYPE_INVALID)))
+            if (!f->frame_hdr->force_integer_mv &&
+                ((b->inter_mode == GLOBALMV && imin(bw4, bh4) > 1 &&
+                  f->gmv_warp_allowed[b->ref.ref[0]]) ||
+                 (b->motion_mode >= MM_WARP_CAUSAL &&
+                  t->warpmv[0].type > DAV2D_WM_TYPE_INVALID)))
             {
                 warp_affine(t, dst, NULL, stride, cb_dim, 1 + pl, refp,
                             b->motion_mode >= MM_WARP_CAUSAL ? &t->warpmv[0] :
@@ -3947,30 +4007,41 @@ chroma: {}
                 iiblend(t, b, dst, stride, 1 + pl, cbw4, cbh4, t->cby, t->cbx,
                         b->wedge_idx == -1 ? dav2d_ss_bs[cbs][f->cur.p.p.layout - 1] : cbs);
             }
-            if (0 && BLOCK_TO_DEBUG && DEBUG_B_PIXELS)
-                hex_dump(dst, stride, cbw4 * 4 >> ss_hor, cbh4 * 4 >> ss_ver,
-                         pl ? "v-pred" : "u-pred");
         }
+        if (0 && BLOCK_TO_DEBUG && DEBUG_B_PIXELS)
+            for (int pl = 0; pl < 2; pl++)
+                hex_dump(((pixel *) f->cur.p.data[1 + pl]) + uvdstoff, stride,
+                         cbw4 * 4 >> ss_hor, cbh4 * 4 >> ss_ver,
+                         pl ? "v-pred" : "u-pred");
     } else /* compound-inter */ {
-        int16_t (*tmp)[64 * 64] = t->scratch.compinter;
-        for (int pl = 0, bacp, bacpu; pl < 2; pl++, bacpu = bacp, bacp = 0) {
-            if (b->ref.ref[0] == TIP_FRAME) {
-                const int opfl = f->seq_hdr->tip_refine_mv &&
-                    (f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_REF ||
-                     f->frame_hdr->tip.subpel_filter == DAV2D_FILTER_8TAP_SHARP);
-                const int step = 2 << (f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_OUTPUT ?
-                                       !opfl :
-                                       ((!opfl && imin(bw4, bh4) >= 4) || b->bs == BS_256x256));
-                bacp = rmv_uvpred(t, NULL, cbw4 * 4 >> ss_hor, b, pl,
-                                  step, step, cbw4, cbh4);
-            } else if (b->inter_mode >= OPFL_NEARMV_NEARMV ||
-                       (b->refine_mv && b->comp_type == COMP_INTER_AVG))
-            {
-                const int refine = b->comp_type == COMP_INTER_AVG && b->refine_mv;
-                const int opfl = b->inter_mode >= OPFL_NEARMV_NEARMV;
-                bacp = rmv_uvpred(t, NULL, cbw4 * 4 >> ss_hor, b, pl,
-                                  2 << refine, 4 >> opfl, cbw4, cbh4);
-            } else {
+        pixel *const uvdst[2] = { ((pixel *) f->cur.p.data[1]) + uvdstoff,
+                                  ((pixel *) f->cur.p.data[2]) + uvdstoff };
+        if (b->ref.ref[0] == TIP_FRAME) {
+            const int opfl = f->seq_hdr->tip_refine_mv &&
+                (f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_REF ||
+                 f->frame_hdr->tip.subpel_filter == DAV2D_FILTER_8TAP_SHARP);
+            const int step = 2 << (f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_OUTPUT ?
+                                   !opfl :
+                                   ((!opfl && imin(bw4, bh4) >= 4) || b->bs == BS_256x256));
+            rmv_uvpred(t, uvdst, stride, b, step, step, cbw4, cbh4);
+        } else if (b->inter_mode >= OPFL_NEARMV_NEARMV ||
+                   (b->refine_mv && b->comp_type == COMP_INTER_AVG))
+        {
+            const int refine = b->comp_type == COMP_INTER_AVG && b->refine_mv;
+            const int opfl = b->inter_mode >= OPFL_NEARMV_NEARMV;
+            rmv_uvpred(t, uvdst, stride, b, 2 << refine, 4 >> opfl, cbw4, cbh4);
+        } else {
+            const uint8_t *cmask = NULL;
+            if (b->comp_type == COMP_INTER_SEG) {
+                const ptrdiff_t mask_stride = cbw4 * 4 >> ss_hor;
+                assert(mask_stride <= 64);
+                cmask = imin(cbw4, cbh4) < 16 ? t->scratch.seg_mask :
+                    &t->scratch.seg_mask[(ssby & 15) * 4 * mask_stride + (ssbx & 15) * 4];
+            } else if (b->comp_type == COMP_INTER_WEDGE) {
+                cmask = WEDGE_MASK(cbs, cbw4, cbh4, b->wedge_idx, ss_hor + ss_ver);
+            }
+            for (int pl = 0, bacp, bacpu; pl < 2; pl++, bacpu = bacp, bacp = 0) {
+                int16_t (*const tmp)[64 * 64] = t->scratch.compinter;
                 if (!pl)
                     bacp = 2 * (f->seq_hdr->imp_msk_bld &&
                                 b->motion_mode != MM_WARP_CAUSAL &&
@@ -3995,64 +4066,53 @@ chroma: {}
                            0, f->bw * 4 >> ss_hor, 0, f->bh * 4 >> ss_ver);
                     }
                 }
-            }
-            switch (b->comp_type) {
-            case COMP_INTER_SEG: {
-                const ptrdiff_t mask_stride = cbw4 * 4 >> ss_hor;
-                assert(mask_stride <= 64);
-                uint8_t *const seg_mask = imin(cbw4, cbh4) < 16 ? t->scratch.seg_mask :
-                    &t->scratch.seg_mask[(ssby & 15) * 4 * mask_stride + (ssbx & 15) * 4];
-                dsp->mc.mask(((pixel *) f->cur.p.data[1 + pl]) + uvdstoff, stride,
-                             tmp[b->mask_sign], tmp[!b->mask_sign],
-                             cbw4 * 4 >> ss_hor, cbh4 * 4 >> ss_ver, seg_mask
-                             HIGHBD_CALL_SUFFIX);
-                break;
-            }
-            case COMP_INTER_WEDGE: {
-                const uint8_t *const mask =
-                    WEDGE_MASK(cbs, cbw4, cbh4, b->wedge_idx, ss_hor + ss_ver);
-                dsp->mc.mask(((pixel *) f->cur.p.data[1 + pl]) + uvdstoff, stride,
-                             tmp[b->wedge_sign], tmp[!b->wedge_sign],
-                             cbw4 * 4 >> ss_hor, cbh4 * 4 >> ss_ver,
-                             mask HIGHBD_CALL_SUFFIX);
-                break;
-            }
-            default: dav2d_unreachable();
-            case COMP_INTER_NONE:
-                assert(b->ref.ref[0] == TIP_FRAME);
-                // fall-through
-            case COMP_INTER_AVG: {
-                const int wt = b->cwp_idx;
-                if (wt == 8) {
-                    if (bacp == 2)
-                        bacp = get_mask(f->c, t->scratch.seg_mask, cbw4 * 4 >> ss_hor,
-                                        t->cbx >> ss_hor, 0, t->cby >> ss_ver, 0,
-                                        b->mv, 3 + ss_hor, 3 + ss_ver,
-                                        cbw4 >> ss_hor, cbh4 >> ss_ver,
-                                        f->bw * 4 >> ss_hor, f->bh * 4 >> ss_ver, 0);
-                    if (pl) bacp = bacpu;
-                    if (bacp) {
-                        dsp->mc.mask(((pixel *) f->cur.p.data[1 + pl]) + uvdstoff, stride,
-                                     tmp[0], tmp[1], cbw4 * 4 >> ss_hor,
-                                     cbh4 * 4 >> ss_ver, t->scratch.seg_mask
-                                     HIGHBD_CALL_SUFFIX);
+                switch (b->comp_type) {
+                case COMP_INTER_SEG:
+                    dsp->mc.mask(uvdst[pl], stride,
+                                 tmp[b->mask_sign], tmp[!b->mask_sign],
+                                 cbw4 * 4 >> ss_hor, cbh4 * 4 >> ss_ver, cmask
+                                 HIGHBD_CALL_SUFFIX);
+                    break;
+                case COMP_INTER_WEDGE:
+                    dsp->mc.mask(uvdst[pl], stride,
+                                 tmp[b->wedge_sign], tmp[!b->wedge_sign],
+                                 cbw4 * 4 >> ss_hor, cbh4 * 4 >> ss_ver,
+                                 cmask HIGHBD_CALL_SUFFIX);
+                    break;
+                default: dav2d_unreachable();
+                case COMP_INTER_AVG: {
+                    const int wt = b->cwp_idx;
+                    if (wt == 8) {
+                        if (bacp == 2)
+                            bacp = get_mask(f->c, t->scratch.seg_mask, cbw4 * 4 >> ss_hor,
+                                            t->cbx >> ss_hor, 0, t->cby >> ss_ver, 0,
+                                            b->mv, 3 + ss_hor, 3 + ss_ver,
+                                            cbw4 >> ss_hor, cbh4 >> ss_ver,
+                                            f->bw * 4 >> ss_hor, f->bh * 4 >> ss_ver, 0);
+                        if (pl) bacp = bacpu;
+                        if (bacp) {
+                            dsp->mc.mask(uvdst[pl], stride,
+                                         tmp[0], tmp[1], cbw4 * 4 >> ss_hor,
+                                         cbh4 * 4 >> ss_ver, t->scratch.seg_mask
+                                         HIGHBD_CALL_SUFFIX);
+                        } else {
+                            dsp->mc.avg(uvdst[pl], stride,
+                                        tmp[0], tmp[1], cbw4 * 4 >> ss_hor,
+                                        cbh4 * 4 >> ss_ver HIGHBD_CALL_SUFFIX);
+                        }
                     } else {
-                        dsp->mc.avg(((pixel *) f->cur.p.data[1 + pl]) + uvdstoff, stride,
-                                    tmp[0], tmp[1], cbw4 * 4 >> ss_hor,
-                                    cbh4 * 4 >> ss_ver HIGHBD_CALL_SUFFIX);
+                        dsp->mc.w_avg(uvdst[pl], stride,
+                                      tmp[0], tmp[1], cbw4 * 4 >> ss_hor,
+                                      cbh4 * 4 >> ss_ver, wt HIGHBD_CALL_SUFFIX);
                     }
-                } else {
-                    dsp->mc.w_avg(((pixel *) f->cur.p.data[1 + pl]) + uvdstoff, stride,
-                                  tmp[0], tmp[1], cbw4 * 4 >> ss_hor,
-                                  cbh4 * 4 >> ss_ver, wt HIGHBD_CALL_SUFFIX);
-                }
-                break;
-            }}
-            if (0 && BLOCK_TO_DEBUG && DEBUG_B_PIXELS)
-                hex_dump(((pixel *) f->cur.p.data[1 + pl]) + uvdstoff,
-                         stride, cbw4 * 4 >> ss_hor, cbh4 * 4 >> ss_ver,
-                         pl ? "v-pred" : "u-pred");
+                    break;
+                }}
+            }
         }
+        if (0 && BLOCK_TO_DEBUG && DEBUG_B_PIXELS)
+            for (int pl = 0; pl < 2; pl++)
+                hex_dump(uvdst[pl], stride, cbw4 * 4 >> ss_hor, cbh4 * 4 >> ss_ver,
+                         pl ? "v-pred" : "u-pred");
     }
 
     // x/y recon loop
