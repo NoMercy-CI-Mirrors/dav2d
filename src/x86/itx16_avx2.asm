@@ -885,32 +885,9 @@ ALIGN function_align
     test               eobd, 0x300
     jz .pass2_end2
     test               eobd, 0x200
-    jnz .vdpcm2
-    vinserti128          m0, xm2, 1
-    vinserti128          m1, xm3, 1
-    jmp .hdpcm2
-
-.pass2_identity:
-    test               eobd, 0x300
-    jnz .dpcm
-    vpbroadcastd        xm4, [o(pw_4096)]
-    packssdw            xm0, xm1
-    packssdw            xm2, xm3
-    pmulhrsw            xm0, xm4
-    pmulhrsw            xm2, xm4
-    jmp .pass2_end3
-.dpcm:
-    vpbroadcastd         m4, [o(pd_4)]
-    test               eobd, 0x200
     jnz .vdpcm
-.hdpcm:
     vinserti128          m0, xm2, 1
     vinserti128          m1, xm3, 1
-    paddd                m0, m4
-    paddd                m1, m4
-    psrad                m0, 3
-    psrad                m1, 3
-.hdpcm2:
     pslldq               m2, m0, 4
     pslldq               m3, m1, 4
     paddd                m0, m2
@@ -923,13 +900,18 @@ ALIGN function_align
     vextracti128        xm2, m0, 1
     jmp .pass2_end3
 .vdpcm:
-    REPX     {paddd x, xm4}, xm0, xm1, xm2, xm3
-    REPX     {psrad x, 3  }, xm0, xm1, xm2, xm3
-.vdpcm2:
     paddd               xm1, xm0
     paddd               xm2, xm1
     paddd               xm3, xm2
     jmp .pass2_end2
+
+.pass2_identity:
+    vpbroadcastd        xm4, [o(pw_4096)]
+    packssdw            xm0, xm1
+    packssdw            xm2, xm3
+    pmulhrsw            xm0, xm4
+    pmulhrsw            xm2, xm4
+    jmp .pass2_end3
 
 .pass1_flipadst:
     lea                  r3, [o(flipadst4_mat)]
@@ -1052,34 +1034,12 @@ ALIGN function_align
     jmp m(inv_txfm_add_4x4_16bpc).dconly2
 
 .pass2_identity:
-    test               eobd, 0x300
-    jnz .dpcm
     vpbroadcastd         m4, [o(pw_181x32)]
     packssdw             m0, m1
     packssdw             m1, m2, m3
     pmulhrsw             m0, m4
     pmulhrsw             m1, m4
     jmp .pass2_end2
-.dpcm:
-    vpbroadcastd         m4, [o(pd_181)]
-    vpbroadcastd         m5, [o(pd_512)]
-    REPX     {pmulld x, m4}, m0, m1, m2, m3
-    REPX     {paddd  x, m5}, m0, m1, m2, m3
-    REPX     {psrad  x, 10}, m0, m1, m2, m3
-    pxor               xm12, xm12
-    test               eobd, 0x200
-    jnz .vdpcm
-.hdpcm:
-    vpbroadcastd       xm13, [o(pixel_max)+bdmaxq*4]
-    lea                  r3, [dsq*3]
-    call .write_4x8_hdpcm
-    jmp m(inv_txfm_add_8x4_16bpc).pass2_end4
-.vdpcm:
-    paddd                m1, m0
-    paddd                m2, m1
-    paddd                m3, m2
-    vinserti128          m4, m12, xm3, 1
-    REPX      {paddd x, m4}, m0, m1, m2, m3
 .pass2_end:
     packssdw             m0, m1
     packssdw             m1, m2, m3
@@ -1089,25 +1049,6 @@ ALIGN function_align
     pxor               xm12, xm12
     call .write_4x8
     jmp m(inv_txfm_add_8x4_16bpc).pass2_end4
-.write_4x8_hdpcm:
-    pslldq               m8, m0, 4
-    pslldq               m9, m1, 4
-    pslldq              m10, m2, 4
-    pslldq              m11, m3, 4
-    paddd                m0, m8
-    paddd                m1, m9
-    paddd                m2, m10
-    paddd                m3, m11
-    punpcklqdq           m8, m12, m0
-    punpcklqdq           m9, m12, m1
-    punpcklqdq          m10, m12, m2
-    punpcklqdq          m11, m12, m3
-    paddd                m0, m8
-    paddd                m1, m9
-    paddd                m2, m10
-    paddd                m3, m11
-    packssdw             m0, m1
-    packssdw             m1, m2, m3
 .write_4x8:
     call .write_4x4
     vextracti128        xm0, m0, 1
@@ -1394,39 +1335,6 @@ INV_TXFM_FN 8, 4
 .pass2_end5:
 %endif
     RET
-.write_8x8_hdpcm:
-    call m(inv_txfm_add_8x4_16bpc).write_8x4_hdpcm
-    mova                 m0, m4
-    mova                 m1, m5
-    mova                 m2, m6
-    mova                 m3, m7
-.write_8x4_hdpcm:
-    pslldq               m8, m0, 4
-    pslldq               m9, m1, 4
-    pslldq              m10, m2, 4
-    pslldq              m11, m3, 4
-    paddd                m0, m8
-    paddd                m1, m9
-    paddd                m2, m10
-    paddd                m3, m11
-    punpcklqdq           m8, m12, m0
-    punpcklqdq           m9, m12, m1
-    punpcklqdq          m10, m12, m2
-    punpcklqdq          m11, m12, m3
-    paddd                m0, m8
-    paddd                m1, m9
-    paddd                m2, m10
-    paddd                m3, m11
-    shufps              xm9, xm0, xm1, q3333
-    shufps             xm11, xm2, xm3, q3333
-    vpermq               m8, m9, q0022
-    vpermq               m9, m9, q1133
-    vpermq              m10, m11, q0022
-    vpermq              m11, m11, q1133
-    paddd                m0, m8
-    paddd                m1, m9
-    paddd                m2, m10
-    paddd                m3, m11
 .write_8x4_pack:
     packssdw             m0, m1
     packssdw             m1, m2, m3
@@ -1495,31 +1403,12 @@ ALIGN function_align
     REPX     {psrad  x, 7 }, m0, m1, m2, m3
     jmp m(inv_txfm_add_4x8_16bpc).pass1_identity ; no clipping required
 .pass2_identity:
-    test               eobd, 0x300
-    jnz .dpcm
     vpbroadcastd         m4, [o(pw_4096)]
     packssdw             m0, m1
     packssdw             m1, m2, m3
     pmulhrsw             m0, m4
     pmulhrsw             m1, m4
     jmp .pass2_end3
-.dpcm:
-    vpbroadcastd         m4, [o(pd_4)]
-    REPX      {paddd x, m4}, m0, m1, m2, m3
-    REPX      {psrad x, 3 }, m0, m1, m2, m3
-    test               eobd, 0x200
-    jz .hdpcm
-.vdpcm:
-    paddd                m1, m0
-    paddd                m2, m1
-    paddd                m3, m2
-    jmp .pass2_end2
-.hdpcm:
-    vpbroadcastd        m13, [o(pixel_max)+bdmaxq*4]
-    pxor               xm12, xm12
-    lea                  r3, [dsq*3]
-    call .write_8x4_hdpcm
-    jmp .pass2_end4
 
 .pass1_flipddt:
     lea                  r3, [o(flipddt8_mat+128)]
@@ -1617,24 +1506,6 @@ ALIGN function_align
     vpbroadcastd         m8, [o(pd_1024)]
     REPX     {paddd  x, m8}, m0, m1, m2, m3, m4, m5, m6, m7
     REPX     {psrad  x, 11}, m0, m1, m2, m3, m4, m5, m6, m7
-    test               eobd, 0x300
-    jz .pass2_end
-    test               eobd, 0x200
-    jnz .vdpcm
-.hdpcm:
-    vpbroadcastd        m13, [o(pixel_max)+bdmaxq*4]
-    lea                  r3, [dsq*3]
-    pxor               xm12, xm12
-    call m(inv_txfm_add_8x4_16bpc).write_8x8_hdpcm
-    jmp .pass2_end2
-.vdpcm:
-    paddd                m1, m0
-    paddd                m2, m1
-    paddd                m3, m2
-    paddd                m4, m3
-    paddd                m5, m4
-    paddd                m6, m5
-    paddd                m7, m6
 .pass2_end:
     vpbroadcastd        m13, [o(pixel_max)+bdmaxq*4]
     lea                  r3, [dsq*3]
@@ -1934,31 +1805,6 @@ INV_TXFM_FN 4, 16
     jl .pass2_identity_fast
     REPX      {paddd x, m8}, m4, m5, m6, m7
     REPX      {psrad x, 4 }, m4, m5, m6, m7
-    test               eobd, 0x300
-    jz .pass2_end2
-    test               eobd, 0x200
-    jnz .vdpcm
-.hdpcm:
-    call m(inv_txfm_add_4x8_16bpc).write_4x8_hdpcm
-    mova                 m0, m4
-    mova                 m1, m5
-    mova                 m2, m6
-    mova                 m3, m7
-    call m(inv_txfm_add_4x8_16bpc).write_4x8_hdpcm
-    jmp m(inv_txfm_add_8x8_16bpc).pass2_end2
-.vdpcm:
-    paddd                m1, m0
-    paddd                m5, m4
-    paddd                m2, m1
-    paddd                m6, m5
-    paddd                m3, m2
-    paddd                m7, m6
-    vinserti128          m8, m12, xm3, 1
-    vinserti128          m9, m12, xm7, 1
-    REPX      {paddd x, m8}, m0, m1, m2, m3
-    vperm2i128           m8, m3, m3, 0x11
-    paddd                m8, m9
-    REPX      {paddd x, m8}, m4, m5, m6, m7
     jmp .pass2_end2
 .pass2_identity_fast:
     packssdw             m0, m1
@@ -2329,57 +2175,7 @@ ALIGN function_align
     vpbroadcastd         m8, [o(pd_16)]
     REPX      {paddd x, m8}, m0, m1, m2, m3, m4, m5, m6, m7
     REPX      {psrad x, 5 }, m0, m1, m2, m3, m4, m5, m6, m7
-    test               eobd, 0x300
-    jz .pass2_end2
-    test               eobd, 0x200
-    jnz .vdpcm
-.hdpcm:
-    vpbroadcastd        m13, [o(pixel_max)+bdmaxq*4]
-    pxor               xm12, xm12
-    call .write_16x4_hdpcm
-    jmp .pass2_end3
-.vdpcm:
-    paddd                m1, m0
-    paddd                m5, m4
-    paddd                m2, m1
-    paddd                m6, m5
-    paddd                m3, m2
-    paddd                m7, m6
     jmp .pass2_end2
-.write_16x4_hdpcm: ; the last dword of m2-m5 is the sum of each row
-    call .write_16x2_hdpcm
-    mova                 m0, m2
-    mova                 m1, m3
-    mova                 m2, m4
-    mova                 m3, m5
-    mova                 m4, m6
-    mova                 m5, m7
-.write_16x2_hdpcm:
-    pslldq               m8, m0, 4
-    pslldq               m9, m1, 4
-    palignr             m10, m4, m0, 12
-    palignr             m11, m5, m1, 12
-    paddd                m0, m8
-    paddd                m1, m9
-    paddd                m4, m10
-    paddd                m5, m11
-    punpcklqdq           m8, m12, m0
-    punpcklqdq           m9, m12, m1
-    shufpd              m10, m0, m4, 0x05
-    shufpd              m11, m1, m5, 0x05
-    paddd                m0, m8
-    paddd                m1, m9
-    paddd                m4, m10
-    paddd                m5, m11
-    paddd               xm9, xm0, xm4
-    paddd               xm8, xm1, xm5
-    shufps              xm9, xm8, q3333
-    vpermq               m8, m9, q0022
-    vpermq               m9, m9, q1133
-    paddd                m0, m8
-    paddd                m1, m9
-    paddd                m4, m0
-    paddd                m5, m1
 .write_16x2_pack:
     packssdw             m0, m4
     packssdw             m1, m5
@@ -2668,7 +2464,6 @@ INV_TXFM_FN 8, 16
     mova                 m5, [cfq+32* 6]
     mova                 m6, [cfq+32* 8]
     mova                 m7, [cfq+32*10]
-    pxor               xm10, xm10
     call .pass2_identity_main
     mova                 m0, [cfq-32* 3]
     mova                 m1, [cfq-32* 1]
@@ -2689,19 +2484,6 @@ INV_TXFM_FN 8, 16
 .pass2_identity_main:
     REPX     {paddd x, m14}, m0, m1, m2, m3, m4, m5, m6, m7
     REPX     {psrad  x, 3 }, m0, m1, m2, m3, m4, m5, m6, m7
-    test               eobd, 0x300
-    jz m(inv_txfm_add_8x4_16bpc).write_8x8
-    test               eobd, 0x200
-    jz m(inv_txfm_add_8x4_16bpc).write_8x8_hdpcm
-    paddd                m0, m10
-    paddd                m1, m0
-    paddd                m2, m1
-    paddd                m3, m2
-    paddd                m4, m3
-    paddd                m5, m4
-    paddd                m6, m5
-    paddd                m7, m6
-    mova                m10, m7
     jmp m(inv_txfm_add_8x4_16bpc).write_8x8
 
 .pass1_flipddt:
@@ -3158,8 +2940,6 @@ INV_TXFM_FN 16, 8
     vpbroadcastd        m14, [o(pd_1024)]
     vpbroadcastd        m13, [o(pixel_max)+bdmaxq*4]
     pxor               xm12, xm12
-    pxor               xm10, xm10
-    pxor               xm11, xm11
     call .pass2_identity_main
     add                 cfq, 32*8
     call .pass2_identity_main
@@ -3176,20 +2956,6 @@ INV_TXFM_FN 16, 8
     pmulld               m7, m15, [cfq+32*3]
     REPX     {paddd x, m14}, m0, m1, m2, m3, m4, m5, m6, m7
     REPX     {psrad x, 11 }, m0, m1, m2, m3, m4, m5, m6, m7
-    test               eobd, 0x300
-    jz m(inv_txfm_add_16x4_16bpc).write_16x4
-    test               eobd, 0x200
-    jz m(inv_txfm_add_16x4_16bpc).write_16x4_hdpcm
-    paddd                m0, m10
-    paddd                m4, m11
-    paddd                m1, m0
-    paddd                m5, m4
-    paddd                m2, m1
-    paddd                m6, m5
-    paddd                m3, m2
-    paddd                m7, m6
-    mova                m10, m3
-    mova                m11, m7
     jmp m(inv_txfm_add_16x4_16bpc).write_16x4
 .pass1_identity_main:
     lea                  r3, [cfq+32*8]
@@ -3692,8 +3458,6 @@ INV_TXFM_FN 16, 16
     vpbroadcastd        m14, [o(pd_16)]
     vpbroadcastd        m13, [o(pixel_max)+bdmaxq*4]
     pxor               xm12, xm12
-    pxor               xm10, xm10
-    pxor               xm11, xm11
     call .pass2_identity_main
     add                 cfq, 32*8
     call .pass2_identity_main
@@ -3717,20 +3481,6 @@ INV_TXFM_FN 16, 16
     paddd                m6, m14, [cfq+32*16]
     paddd                m7, m14, [cfq+32*18]
     REPX       {psrad x, 5}, m0, m1, m2, m3, m4, m5, m6, m7
-    test               eobd, 0x300
-    jz m(inv_txfm_add_16x4_16bpc).write_16x4
-    test               eobd, 0x200
-    jz m(inv_txfm_add_16x4_16bpc).write_16x4_hdpcm
-    paddd                m0, m10
-    paddd                m4, m11
-    paddd                m1, m0
-    paddd                m5, m4
-    paddd                m2, m1
-    paddd                m6, m5
-    paddd                m3, m2
-    paddd                m7, m6
-    mova                m10, m3
-    mova                m11, m7
     jmp m(inv_txfm_add_16x4_16bpc).write_16x4
 
 .pass1_flipddt:
@@ -4181,22 +3931,10 @@ ALIGN function_align
     vpbroadcastd       xm13, [o(pixel_max)+bdmaxq*4]
     lea                  r3, [dsq*3]
     pxor               xm12, xm12
-    test               eobd, 0x300
-    jnz .dpcm
     vpbroadcastd        m11, [o(pw_181x32)]
     lea                  r7, [.pass2_identity_block]
-.pass2_identity_end:
     call .pass1_main
     jmp m(inv_txfm_add_8x16_16bpc).pass2_end
-.dpcm:
-    vpbroadcastd         m4, [o(pd_181)]
-    vpbroadcastd         m5, [o(pd_512)]
-    lea                  r7, [.pass2_hdpcm_block]
-    test               eobd, 0x200
-    jz .pass2_identity_end
-    pxor                 m6, m6
-    lea                  r7, [.pass2_vdpcm_block]
-    jmp .pass2_identity_end
 ALIGN function_align
 .pass2_identity_block:
     mova                 m0, [cfq-32*4]
@@ -4205,32 +3943,6 @@ ALIGN function_align
     packssdw             m1, [cfq+32*8]
     pmulhrsw             m0, m11
     pmulhrsw             m1, m11
-    jmp m(inv_txfm_add_4x8_16bpc).write_4x8
-ALIGN function_align
-.pass2_dpcm_load:
-    pmulld               m0, m4, [cfq-32*4]
-    pmulld               m1, m4, [cfq+32*0]
-    pmulld               m2, m4, [cfq+32*4]
-    pmulld               m3, m4, [cfq+32*8]
-    REPX      {paddd x, m5}, m0, m1, m2, m3
-    REPX      {psrad x, 10}, m0, m1, m2, m3
-    ret
-ALIGN function_align
-.pass2_hdpcm_block:
-    call .pass2_dpcm_load
-    jmp m(inv_txfm_add_4x8_16bpc).write_4x8_hdpcm
-ALIGN function_align
-.pass2_vdpcm_block:
-    call .pass2_dpcm_load
-    paddd                m1, m0
-    paddd                m2, m1
-    paddd                m3, m2
-    vinserti128          m7, m12, xm3, 1
-    paddd                m7, m6
-    REPX      {paddd x, m7}, m0, m1, m2, m3
-    vperm2i128           m6, m3, m3, 0x11
-    packssdw             m0, m1
-    packssdw             m1, m2, m3
     jmp m(inv_txfm_add_4x8_16bpc).write_4x8
 
 INV_TXFM_FN 32, 4
@@ -4396,27 +4108,5 @@ INV_TXFM_FN 32, 4
 %if WIN64
     movaps            xmm15, [rsp+144]
 %endif
-    test               eobd, 0x100 ; hdpcm
-    jnz .pass2_right_hdpcm
     call m(inv_txfm_add_16x4_16bpc).load_16x4
     jmp m(inv_txfm_add_4x16_16bpc).pass1_end
-.pass2_right_hdpcm:
-    vextracti128        xm2, m2, 1
-    vextracti128        xm3, m3, 1
-    vextracti128        xm4, m4, 1
-    vextracti128        xm5, m5, 1
-    punpckhdq           xm2, xm3
-    punpckhdq           xm4, xm5
-    punpckhqdq          xm2, xm4
-    pslld              xm14, xm2, 4
-    call m(inv_txfm_add_16x4_16bpc).load_16x4
-    paddd                m0, m14
-    punpckhdq            m8, m6, m7 ; transpose without clipping
-    punpckldq            m6, m7
-    punpckhdq            m7, m4, m5
-    punpckldq            m4, m5
-    punpckhqdq           m5, m4, m6
-    punpcklqdq           m4, m6
-    punpcklqdq           m6, m7, m8
-    punpckhqdq           m7, m8
-    jmp m(inv_txfm_add_4x8_16bpc).pass1_identity
