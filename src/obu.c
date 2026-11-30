@@ -2879,7 +2879,9 @@ ptrdiff_t dav2d_parse_obus(Dav2dContext *const c, Dav2dData *const in) {
         c->tile[c->n_tile_data].data.sz = (size_t)(gb.ptr_end - gb.ptr);
         // ensure tile groups are in order and sane, see 6.10.1
         if (c->tile[c->n_tile_data].start > c->tile[c->n_tile_data].end ||
-            c->tile[c->n_tile_data].start != c->n_tiles)
+            c->tile[c->n_tile_data].start != c->n_tiles ||
+            c->tile[c->n_tile_data].end >= c->frame_hdr->tiling.t.cols *
+                                           c->frame_hdr->tiling.t.rows)
         {
             for (int i = 0; i <= c->n_tile_data; i++)
                 dav2d_data_unref_internal(&c->tile[i].data);
