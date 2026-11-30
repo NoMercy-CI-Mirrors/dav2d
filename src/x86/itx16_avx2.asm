@@ -222,6 +222,21 @@ ITX_JMP_TABLE 16,  4
 ITX_JMP_TABLE 16,  8
 ITX_JMP_TABLE 16, 16
 
+%macro JMP_TABLE 2-*
+    %xdefine %1_table (%%table - 2*4)
+    %xdefine %%base mangle(private_prefix %+ _%1_avx2)
+    %%table:
+    %rep %0 - 1
+        dd %%base %+ .%2 - (%%table - 2*4)
+        %rotate 1
+    %endrep
+%endmacro
+
+ll_idtx_shift: dd 3, 2 ; must be adjacent to the jump table
+JMP_TABLE lossless_idtx_add_16bpc, w4,       w8,       w16,       w32, \
+                                   w4_hdpcm, w8_hdpcm, w16_hdpcm, w32_hdpcm, \
+                                   w4_vdpcm, w8_vdpcm, w16_vdpcm, w32_vdpcm
+
 SECTION .text
 
 INIT_YMM avx2
@@ -266,6 +281,319 @@ cglobal cctx_16bpc, 4, 6, 9, u, v, angle, sz, bdmax
     add                 szq, 8
     jl .loop
     RET
+
+%macro LL_IDTX_SHIFT 2 ; dst, w
+%if %2 == 16
+    mov                 r3d, hd
+%else
+    lea                 r3d, [hq+16]
+%endif
+    shr                 r3d, 5
+    vpbroadcastd        m%1, [r5+r3*4]
+%endmacro
+
+%macro LL_IDTX_HDPCM4 3 ; src/dst[1-2], tmp
+    pslldq              m%3, m%1, 4
+    paddd               m%1, m%3
+    pslldq              m%3, m%2, 4
+    paddd               m%2, m%3
+    pslldq              m%3, m%1, 8
+    paddd               m%1, m%3
+    pslldq              m%3, m%2, 8
+    paddd               m%2, m%3
+%endmacro
+
+%macro LL_IDTX_HDPCM16 3-4 ; src/dst[1-2], tmp, carry
+%if %0 == 4
+    paddd               m%1, m%4
+%endif
+    LL_IDTX_HDPCM4       %1, %2, %3
+    pshufd              m%3, m%1, q3333
+    paddd               m%2, m%3
+    pshufd             xm%3, xm%2, q3333
+    vinserti128         m%3, m4, xm%3, 1
+    paddd               m%1, m%3
+    paddd               m%2, m%3
+%endmacro
+
+%macro LL_IDTX_WRITE_W4 0
+    movq                xm2, [dstq+dsq*0]
+    movhps              xm2, [dstq+dsq*2]
+    movq                xm3, [dstq+dsq*1]
+    movhps              xm3, [dstq+r6   ]
+    vinserti128          m2, xm3, 1
+    paddsw               m0, m2
+    pmaxsw               m0, m4
+    pminsw               m0, m5
+    vextracti128        xm2, m0, 1
+    movq       [dstq+dsq*0], xm0
+    movhps     [dstq+dsq*2], xm0
+    movq       [dstq+dsq*1], xm2
+    movhps     [dstq+r6   ], xm2
+    lea                dstq, [dstq+dsq*4]
+%endmacro
+
+%macro LL_IDTX_WRITE_W8 0
+    movu                xm2, [dstq+dsq*0]
+    vinserti128          m2, [dstq+dsq*1], 1
+    paddsw               m0, m2
+    pmaxsw               m0, m4
+    pminsw               m0, m5
+    movu         [dstq+dsq*0], xm0
+    vextracti128 [dstq+dsq*1], m0, 1
+    lea                dstq, [dstq+dsq*2]
+%endmacro
+
+%macro LL_IDTX_WRITE_W16 0
+    paddsw               m0, [dstq+dsq*0]
+    paddsw               m1, [dstq+dsq*1]
+    pmaxsw               m0, m4
+    pmaxsw               m1, m4
+    pminsw               m0, m5
+    pminsw               m1, m5
+    movu       [dstq+dsq*0], m0
+    movu       [dstq+dsq*1], m1
+    lea                dstq, [dstq+dsq*2]
+%endmacro
+
+%macro LL_IDTX_WRITE_W32 0
+    paddsw               m0, [dstq+32*0]
+    paddsw               m1, [dstq+32*1]
+    pmaxsw               m0, m4
+    pmaxsw               m1, m4
+    pminsw               m0, m5
+    pminsw               m1, m5
+    movu        [dstq+32*0], m0
+    movu        [dstq+32*1], m1
+    add                dstq, dsq
+%endmacro
+
+cglobal lossless_idtx_add_16bpc, 3, 7, 6, dst, ds, cf, w, h, dpcm, bdmax
+    tzcnt                wd, wm
+    movifnidn         dpcmd, dpcmm
+    lea                  wd, [wq+dpcmq*4]
+    lea                  r5, [lossless_idtx_add_16bpc_table]
+    movifnidn            hd, hm
+    movsxd               wq, [r5+wq*4]
+    vpbroadcastw         m5, bdmaxm
+    lea                  r6, [dsq*3]
+    add                  wq, r5
+    pxor                 m4, m4
+    jmp                  wq
+.w4:
+    mova                 m0, [cfq+32*0]
+    mova                 m1, [cfq+32*1]
+    mova         [cfq+32*0], m4
+    mova         [cfq+32*1], m4
+    add                 cfq, 32*2
+    psrad                m0, 3
+    psrad                m1, 3
+    packssdw             m0, m1
+    LL_IDTX_WRITE_W4
+    sub                  hd, 4
+    jg .w4
+    RET
+.w4_hdpcm:
+    mova                 m0, [cfq+32*0]
+    mova                 m1, [cfq+32*1]
+    mova         [cfq+32*0], m4
+    mova         [cfq+32*1], m4
+    add                 cfq, 32*2
+    psrad                m0, 3
+    psrad                m1, 3
+    LL_IDTX_HDPCM4        0, 1, 2
+    packssdw             m0, m1
+    LL_IDTX_WRITE_W4
+    sub                  hd, 4
+    jg .w4_hdpcm
+    RET
+.w4_vdpcm:
+    pxor                 m3, m3
+    jmp .w4_vdpcm_start
+.w4_vdpcm_loop:
+    vpermq               m3, m1, q3232
+.w4_vdpcm_start:
+    mova                 m0, [cfq+32*0]
+    mova                 m1, [cfq+32*1]
+    mova         [cfq+32*0], m4
+    mova         [cfq+32*1], m4
+    add                 cfq, 32*2
+    psrad                m0, 3
+    psrad                m1, 3
+    vinserti128          m2, m4, xm0, 1
+    paddd                m0, m3
+    paddd                m0, m2
+    vinserti128          m2, m4, xm1, 1
+    paddd                m1, m2
+    vpermq               m2, m0, q3232
+    paddd                m1, m2
+    packssdw             m0, m1
+    LL_IDTX_WRITE_W4
+    sub                  hd, 4
+    jg .w4_vdpcm_loop
+    RET
+.w8:
+    mova                 m0, [cfq+32*0]
+    mova                 m1, [cfq+32*1]
+    mova         [cfq+32*0], m4
+    mova         [cfq+32*1], m4
+    add                 cfq, 32*2
+    psrad                m0, 3
+    psrad                m1, 3
+    packssdw             m0, m1
+    vpermq               m0, m0, q3120
+    LL_IDTX_WRITE_W8
+    sub                  hd, 2
+    jg .w8
+    RET
+.w8_hdpcm:
+    mova                xm0, [cfq+16*0]
+    vinserti128          m0, [cfq+16*2], 1
+    mova                xm1, [cfq+16*1]
+    vinserti128          m1, [cfq+16*3], 1
+    mova         [cfq+32*0], m4
+    mova         [cfq+32*1], m4
+    add                 cfq, 32*2
+    psrad                m0, 3
+    psrad                m1, 3
+    LL_IDTX_HDPCM4        0, 1, 2
+    pshufd               m2, m0, q3333
+    paddd                m1, m2
+    packssdw             m0, m1
+    LL_IDTX_WRITE_W8
+    sub                  hd, 2
+    jg .w8_hdpcm
+    RET
+.w8_vdpcm:
+    pxor                 m3, m3
+.w8_vdpcm_loop:
+    mova                 m0, [cfq+32*0]
+    mova                 m1, [cfq+32*1]
+    mova         [cfq+32*0], m4
+    mova         [cfq+32*1], m4
+    add                 cfq, 32*2
+    psrad                m0, 3
+    psrad                m1, 3
+    paddd                m0, m3
+    paddd                m3, m0, m1
+    packssdw             m0, m3
+    vpermq               m0, m0, q3120
+    LL_IDTX_WRITE_W8
+    sub                  hd, 2
+    jg .w8_vdpcm_loop
+    RET
+.w16:
+    WIN64_SPILL_XMM       7
+    LL_IDTX_SHIFT         6, 16
+.w16_loop:
+    call .load_shift_32
+    packssdw             m0, m2
+    packssdw             m1, m3
+    vpermq               m0, m0, q3120
+    vpermq               m1, m1, q3120
+    LL_IDTX_WRITE_W16
+    sub                  hd, 2
+    jg .w16_loop
+    RET
+.w16_hdpcm:
+    WIN64_SPILL_XMM       8
+    LL_IDTX_SHIFT         6, 16
+.w16_hdpcm_loop:
+    call .load_shift_32i
+    LL_IDTX_HDPCM16       0, 2, 7
+    LL_IDTX_HDPCM16       1, 3, 7
+    packssdw             m0, m2
+    packssdw             m1, m3
+    LL_IDTX_WRITE_W16
+    sub                  hd, 2
+    jg .w16_hdpcm_loop
+    RET
+.w16_vdpcm:
+    WIN64_SPILL_XMM       9
+    LL_IDTX_SHIFT         6, 16
+    pxor                 m7, m7
+    pxor                 m8, m8
+.w16_vdpcm_loop:
+    call .load_shift_32
+    paddd                m7, m0
+    paddd                m8, m2
+    packssdw             m0, m7, m8
+    paddd                m7, m1
+    paddd                m8, m3
+    packssdw             m1, m7, m8
+    vpermq               m0, m0, q3120
+    vpermq               m1, m1, q3120
+    LL_IDTX_WRITE_W16
+    sub                  hd, 2
+    jg .w16_vdpcm_loop
+    RET
+.w32:
+    WIN64_SPILL_XMM       7
+    LL_IDTX_SHIFT         6, 32
+.w32_loop:
+    call .load_shift_32
+    packssdw             m0, m2
+    packssdw             m1, m3
+    vpermq               m0, m0, q3120
+    vpermq               m1, m1, q3120
+    LL_IDTX_WRITE_W32
+    dec                  hd
+    jg .w32_loop
+    RET
+.w32_hdpcm:
+    WIN64_SPILL_XMM       8
+    LL_IDTX_SHIFT         6, 32
+.w32_hdpcm_loop:
+    call .load_shift_32i
+    LL_IDTX_HDPCM16       0, 2, 7
+    vextracti128        xm7, m2, 1
+    psrldq              xm7, 12
+    LL_IDTX_HDPCM16       1, 3, 7, 7
+    packssdw             m0, m2
+    packssdw             m1, m3
+    LL_IDTX_WRITE_W32
+    dec                  hd
+    jg .w32_hdpcm_loop
+    RET
+.w32_vdpcm:
+    WIN64_SPILL_XMM      11
+    LL_IDTX_SHIFT         6, 32
+    REPX        {pxor x, x}, m7, m8, m9, m10
+.w32_vdpcm_loop:
+    call .load_shift_32
+    paddd                m8, m0
+    paddd                m7, m2
+    paddd                m9, m1
+    paddd               m10, m3
+    packssdw             m0, m8, m7
+    packssdw             m1, m9, m10
+    vpermq               m0, m0, q3120
+    vpermq               m1, m1, q3120
+    LL_IDTX_WRITE_W32
+    dec                  hd
+    jg .w32_vdpcm_loop
+    RET
+ALIGN function_align
+.load_shift_32i:
+    mova                xm0, [cfq+16*0]
+    vinserti128          m0, [cfq+16*2], 1
+    mova                xm2, [cfq+16*1]
+    vinserti128          m2, [cfq+16*3], 1
+    mova                xm1, [cfq+16*4]
+    vinserti128          m1, [cfq+16*6], 1
+    mova                xm3, [cfq+16*5]
+    vinserti128          m3, [cfq+16*7], 1
+    jmp .load_shift_32b
+.load_shift_32:
+    mova                 m0, [cfq+32*0]
+    mova                 m2, [cfq+32*1]
+    mova                 m1, [cfq+32*2]
+    mova                 m3, [cfq+32*3]
+.load_shift_32b:
+    REPX {mova [cfq+32*x], m4}, 0, 1, 2, 3
+    add                 cfq, 32*4
+    REPX    {vpsravd x, m6}, m0, m2, m1, m3
+    ret
 
 %macro INV_TXFM_FN 2 ; w, h
 cglobal inv_txfm_add_%1x%2_16bpc, 4, 7, 0, dst, ds, cf, tx1, eob, bdmax, _, tx2
