@@ -2167,6 +2167,7 @@ int dav2d_refmvs_init_frame(refmvs_frame *const rf,
             rf->n_rp_proj = 0;
             return DAV2D_ERR(ENOMEM);
         }
+        memset(rf->rp_proj, 0, sizeof(*rf->rp_proj) * n_rp_proj);
         rf->n_rp_proj = n_rp_proj;
     }
 
