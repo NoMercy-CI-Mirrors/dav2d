@@ -232,7 +232,6 @@ struct Dav2dContext {
 };
 
 struct Dav2dTask {
-    unsigned frame_idx;         // frame thread id
     enum TaskType type;         // task work
     int by64;                   // sby can be derived using by64 >> sbsz
 

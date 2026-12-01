@@ -43,10 +43,10 @@ static inline unsigned seq_dist(const unsigned a, const unsigned b) {
 // This function resets the cur pointer to the first frame theoretically
 // executable after a task completed (ie. each time we update some progress or
 // insert some tasks in the queue).
-// When frame_idx is set, it can be either from a completed task, or from tasks
+// When f is set, it can be either from a completed task, or from tasks
 // inserted in the queue, in which case we have to make sure the cur pointer
 // isn't past this insert.
-// The special case where frame_idx is UINT_MAX is to handle the reset after
+// The special case where f is NULL is to handle the reset after
 // completing a task and locklessly signaling progress. In this case we don't
 // enter a critical section, which is needed for this function, so we set an
 // atomic for a delayed handling, happening here. Meaning we can call this
@@ -54,8 +54,9 @@ static inline unsigned seq_dist(const unsigned a, const unsigned b) {
 // this special case.
 static inline int reset_task_cur(const Dav2dContext *const c,
                                  struct TaskThreadData *const ttd,
-                                 unsigned frame_idx)
+                                 const Dav2dFrameContext *const f)
 {
+    unsigned frame_idx = f ? (unsigned)(f - c->fc) : UINT_MAX;
     const unsigned first = ttd->first;
     const unsigned reset_seq = atomic_exchange_explicit(&ttd->reset_task_cur, UINT_MAX,
                                                         memory_order_acquire);
@@ -147,7 +148,7 @@ static void insert_task(Dav2dFrameContext *const f, Dav2dTask *const t) {
     if (prev_t) prev_t->next = t;
     else f->task_thread.taskq = t;
     t->next = t_ptr;
-    reset_task_cur(f->c, f->task_thread.ttd, t->frame_idx);
+    reset_task_cur(f->c, f->task_thread.ttd, f);
 }
 
 static inline void add_pending(Dav2dFrameContext *const f,
@@ -230,7 +231,6 @@ static int create_filter_sbrow(Dav2dFrameContext *const f,
               has_deblock ? DAV2D_TASK_TYPE_DEBLOCK_COLS :
               has_cdef || has_lr /* i.e. LR backup */ ? DAV2D_TASK_TYPE_DEBLOCK_ROWS :
               DAV2D_TASK_TYPE_RECONSTRUCTION_PROGRESS;
-    t->frame_idx = (int)(f - f->c->fc);
 
     *res_t = t;
     return 0;
@@ -283,7 +283,6 @@ int dav2d_task_create_tile_sbrow(Dav2dFrameContext *const f) {
             t->type = pass + 1 == n_passes ? DAV2D_TASK_TYPE_TILE_RECONSTRUCTION :
                       !pass ? DAV2D_TASK_TYPE_TILE_ENTROPY :
                       DAV2D_TASK_TYPE_TILE_MV_RESOLUTION;
-            t->frame_idx = (int)(f - f->c->fc);
             if (prev_t) prev_t->next = t;
             prev_t = t;
         }
@@ -312,7 +311,6 @@ void dav2d_task_frame_init(Dav2dFrameContext *const f) {
     // schedule init task, which will schedule the remaining tasks
     Dav2dTask *const t = &f->task_thread.init_task;
     t->type = DAV2D_TASK_TYPE_INIT;
-    t->frame_idx = (int)(f - c->fc);
     t->by64 = 0;
     t->recon_progress = t->deblock_progress = 0;
     insert_task(f, t);
@@ -567,7 +565,7 @@ static int has_ready_task(const Dav2dContext *const c,
     Dav2dTask *prev_t;
     if (c->n_fc > 1 && find_init_task(c, ttd, &f)) return 1;
     merge_pending(c);
-    reset_task_cur(c, ttd, UINT_MAX);
+    reset_task_cur(c, ttd, NULL);
     return !!find_task(c, ttd, &f, &prev_t);
 }
 
@@ -757,7 +755,7 @@ void *dav2d_worker_task(void *data) {
             }
             goto found;
         }
-        if (reset_task_cur(c, ttd, UINT_MAX)) continue;
+        if (reset_task_cur(c, ttd, NULL)) continue;
         if (merge_pending(c)) continue;
     park:
         tc->task_thread.flushed = 1;
@@ -767,7 +765,7 @@ void *dav2d_worker_task(void *data) {
         pthread_cond_wait(&ttd->cond, &ttd->lock);
         atomic_store_explicit(&ttd->cond_signaled, 0, memory_order_relaxed);
         tc->task_thread.flushed = 0;
-        reset_task_cur(c, ttd, UINT_MAX);
+        reset_task_cur(c, ttd, NULL);
         continue;
 
     found:
@@ -801,7 +799,7 @@ void *dav2d_worker_task(void *data) {
             if (res || p1 == TILE_ERROR) {
                 pthread_mutex_lock(&ttd->lock);
                 abort_frame(f, res ? res : DAV2D_ERR(EINVAL));
-                reset_task_cur(c, ttd, t->frame_idx);
+                reset_task_cur(c, ttd, f);
             } else {
                 t->type = DAV2D_TASK_TYPE_INIT_CDF;
                 if (p1) goto found_unlocked;
@@ -831,7 +829,7 @@ void *dav2d_worker_task(void *data) {
             pthread_mutex_lock(&ttd->lock);
             if (res) {
                 abort_frame(f, res);
-                reset_task_cur(c, ttd, t->frame_idx);
+                reset_task_cur(c, ttd, f);
             }
             continue;
         }
@@ -887,7 +885,7 @@ void *dav2d_worker_task(void *data) {
                 }
                 pthread_mutex_lock(&ttd->lock);
                 atomic_store_explicit(&ts->progress[pass], progress, memory_order_relaxed);
-                reset_task_cur(c, ttd, t->frame_idx);
+                reset_task_cur(c, ttd, f);
                 complete_task(f);
                 assert(f->task_thread.task_counter >= 0);
             }
@@ -969,7 +967,7 @@ void *dav2d_worker_task(void *data) {
             if (by64 + sb64sz >= sb64h)
                 f->task_thread.done[1] = 1;
             complete_task(f);
-            reset_task_cur(c, ttd, t->frame_idx);
+            reset_task_cur(c, ttd, f);
             continue;
         }
     // t->type != DAV2D_TASK_TYPE_ENTROPY_PROGRESS
@@ -985,7 +983,7 @@ void *dav2d_worker_task(void *data) {
         if (by64 + 1 == sb64h)
             f->task_thread.done[0] = 1;
         complete_task(f);
-        reset_task_cur(c, ttd, t->frame_idx);
+        reset_task_cur(c, ttd, f);
     }
     pthread_mutex_unlock(&ttd->lock);
 
