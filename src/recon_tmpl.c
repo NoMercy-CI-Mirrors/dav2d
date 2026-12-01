@@ -1655,19 +1655,24 @@ static void mc(Dav2dTaskContext *const t,
         const int dx = bx * h_mul + (mvx >> (3 + ss_hor));
         const int dy = by * v_mul + (mvy >> (3 + ss_ver));
 
-        if (dx - !!mx * 3 < left || dy - !!my * 3 < top ||
-            dx + bw4 * h_mul + !!mx * 4 > right ||
-            dy + bh4 * v_mul + !!my * 4 > bottom)
+        const int xr = !mx ? 0 : filter == DAV2D_FILTER_BILINEAR ? 1 :
+                       bw4 * h_mul <= 4 ? 2 : 4;
+        const int yb = !my ? 0 : filter == DAV2D_FILTER_BILINEAR ? 1 :
+                       dst16 && bw4 * h_mul <= 4 && bh4 * v_mul <= 4 ? 2 : 4;
+        const int xl = xr - !!xr, yt = yb - !!yb;
+        if (dx - xl < left || dy - yt < top ||
+            dx + bw4 * h_mul + xr > right ||
+            dy + bh4 * v_mul + yb > bottom)
         {
             pixel *const emu_edge_buf = bitfn(t->scratch.emu_edge);
             ref = refp->p.data[pl];
-            f->dsp->mc.emu_edge(bw4 * h_mul + !!mx * 7, bh4 * v_mul + !!my * 7,
-                                right - left, bottom - top, dx - !!mx * 3 - left,
-                                dy - !!my * 3 - top,
+            f->dsp->mc.emu_edge(bw4 * h_mul + xl + xr, bh4 * v_mul + yt + yb,
+                                right - left, bottom - top, dx - xl - left,
+                                dy - yt - top,
                                 emu_edge_buf, 192 * sizeof(pixel),
                                 &ref[left + top * PXSTRIDE(ref_stride)],
                                 ref_stride);
-            ref = &emu_edge_buf[192 * !!my * 3 + !!mx * 3];
+            ref = &emu_edge_buf[192 * yt + xl];
             ref_stride = 192 * sizeof(pixel);
         } else {
             ref = ((pixel *) refp->p.data[pl]) + PXSTRIDE(ref_stride) * dy + dx;
@@ -1767,19 +1772,23 @@ static void mc_opfl(Dav2dTaskContext *const t,
     assert(top >= 0 && left >= 0 && left < right && top < bottom &&
            right <= f->bw * 4 && bottom <= f->bh * 4);
 
-    if (dx - !!mx * 3 < left || dy - !!my * 3 < top ||
-        dx + bw4 * 4 + !!mx * 4 > right ||
-        dy + bh4 * 4 + !!my * 4 > bottom)
+    const int xr = !mx ? 0 : filter == DAV2D_FILTER_BILINEAR ? 1 :
+                   bw4 == 1 ? 2 : 4;
+    const int yb = !my ? 0 : filter == DAV2D_FILTER_BILINEAR ? 1 :
+                   bw4 == 1 && bh4 == 1 ? 2 : 4;
+    const int xl = xr - !!xr, yt = yb - !!yb;
+    if (dx - xl < left || dy - yt < top ||
+        dx + bw4 * 4 + xr > right || dy + bh4 * 4 + yb > bottom)
     {
         pixel *const emu_edge_buf = bitfn(t->scratch.emu_edge);
         ref = refp->p.data[0];
-        f->dsp->mc.emu_edge(bw4 * 4 + !!mx * 7, bh4 * 4 + !!my * 7,
-                            right - left, bottom - top, dx - !!mx * 3 - left,
-                            dy - !!my * 3 - top,
+        f->dsp->mc.emu_edge(bw4 * 4 + xl + xr, bh4 * 4 + yt + yb,
+                            right - left, bottom - top, dx - xl - left,
+                            dy - yt - top,
                             emu_edge_buf, 192 * sizeof(pixel),
                             &ref[left + top * PXSTRIDE(ref_stride)],
                             ref_stride);
-        ref = &emu_edge_buf[192 * !!my * 3 + !!mx * 3];
+        ref = &emu_edge_buf[192 * yt + xl];
         ref_stride = 192 * sizeof(pixel);
     } else {
         ref = ((pixel *) refp->p.data[0]) + PXSTRIDE(ref_stride) * dy + dx;
@@ -2609,6 +2618,8 @@ static void rmv_uvpred(Dav2dTaskContext *const t,
     const int wsize_x = (4 * rw4 >> ss_hor) + 2 * hhtaps - 1;
     const int wsize_y = (4 * rh4 >> ss_ver) + 2 * hvtaps - 1;
     const int sbw = (ow4 >> ss_hor) * 4, sbh = (oh4 >> ss_ver) * 4;
+    const int txr = b->filter == DAV2D_FILTER_BILINEAR ? 1 : sbw <= 4 ? 2 : 4;
+    const int tyb = b->filter == DAV2D_FILTER_BILINEAR ? 1 : sbw <= 4 && sbh <= 4 ? 2 : 4;
     const mct_fn mct = f->dsp->mc.mct[b->filter];
     pixel *dst[2] = { dst_uv[0], dst_uv[1] };
     const pixel *ref_data[2 /* ref */][2 /* pl */] = { { NULL, NULL }, { NULL, NULL } };
@@ -2666,8 +2677,8 @@ static void rmv_uvpred(Dav2dTaskContext *const t,
                         const int mvx = rmv[0][i].x, mvy = rmv[0][i].y;
                         const int mx = mvx & 15, my = mvy & 15;
                         const int dx = sx + (mvx >> 4), dy = sy + (mvy >> 4);
-                        const int xl = mx ? 3 : 0, xr = mx ? 4 : 0;
-                        const int yt = my ? 3 : 0, yb = my ? 4 : 0;
+                        const int xr = mx ? txr : 0, xl = xr - !!xr;
+                        const int yb = my ? tyb : 0, yt = yb - !!yb;
                         const ptrdiff_t rs = ref_stride[i];
                         if (((dx - xl - l[i]) | (dy - yt - u[i]) |
                              (r[i] - dx - sbw - xr) | (v[i] - dy - sbh - yb)) < 0)
