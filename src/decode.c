@@ -5605,10 +5605,7 @@ int dav2d_submit_frame(Dav2dContext *const c) {
                 atomic_fetch_add_explicit(&c->task_thread.first, 1U, memory_order_relaxed);
             else
                 atomic_store_explicit(&c->task_thread.first, 0, memory_order_relaxed);
-            atomic_compare_exchange_strong_explicit(&c->task_thread.reset_task_cur,
-                                                    &first, UINT_MAX,
-                                                    memory_order_relaxed,
-                                                    memory_order_relaxed);
+            c->task_thread.first_seq = (c->task_thread.first_seq + 1) & 0x7fffffff;
             if (c->task_thread.cur && c->task_thread.cur < c->n_fc)
                 c->task_thread.cur--;
         }
