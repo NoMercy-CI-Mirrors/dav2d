@@ -509,3 +509,229 @@ function setup_thr_cols_sb64_seg_16bpc_neon, export=1
         st1             {v0.8h, v1.8h, v2.8h, v3.8h}, [x5]
         ret             x15
 endfunc
+
+// void dav2d_setup_thr_rows_sb64_dq_16bpc_neon(
+//     pixel (*thr_dst)[16 * 16], const uint16_t (*const mask)[5][4],
+//     const pixel thr_lut[2][16], const int h4, const int w4,
+//     /*const*/ pixel above_thr_lut[2][16])
+function setup_thr_rows_sb64_dq_16bpc_neon, export=1
+        ldrh            w9,  [x2]                           // cur_q_thr
+        ldrh            w10, [x2, #32]                      // cur_side_thr
+
+        ldrel           d4,  x7,  X(deblock_comparisons)
+        add             x1,  x1,  #32
+        // -3: the conditional shift to apply using ushl.
+        movi            v2.8h,   #253
+        // Post-increment register for the mask load `ld1r`s.
+        mov             x13, #40
+
+        ldrh            w11, [x5]                           // prev_q_thr
+        ldrh            w12, [x5, #32]                      // prev_side_thr
+
+        uxtl            v4.8h,   v4.8b
+
+        ld1r            {v24.8h}, [x1], x13                 // Load mask.
+        // a_edge_q_thr and a_edge_side_thr
+        // Unconditionally compute `prev | cur`, and reuse the result when both
+        // q and side thresholds are non-zero to compute the average (orr + eor
+        // + sub implements `(cur + prev + 1) / 2`).
+        orr             w6,  w11, w9
+        orr             w7,  w12, w10
+        cbz             w9,  1f
+        cbz             w11, 1f
+
+        // Average prev_q_thr and cur_q_thr.
+        eor             w11, w11, w9
+        sub             w6,  w6,  w11, lsr #1
+1:
+        cbz             w10, 1f
+        cbz             w12, 1f
+
+        // Average prev_side_thr and cur_side_thr.
+        eor             w12, w12, w10
+        sub             w7,  w7,  w12, lsr #1
+1:
+        shl             v5.8h,   v4.8h,   #8
+
+        dup             v16.8h,  w6
+        dup             v20.8h,  w7
+
+        cmtst           v28.8h,  v24.8h,  v5.8h
+        cmtst           v24.8h,  v24.8h,  v4.8h
+
+        // Compute the shifted thresholds into a different register
+        // unconditionally, to reuse these calculations in the loop by selecting
+        // which vector to take values from based on the mask.
+        lsr             w6,  w9,  #3                        // cur_q_thr_shft
+        lsr             w7,  w10, #3                        // cur_side_thr_shft
+
+        // For the first row, it's better to conditionally shift the values
+        // instead using `ushl` (saving four `bit` instructions).
+        and             v24.16b, v2.16b,  v24.16b
+        and             v28.16b, v2.16b,  v28.16b
+
+        sub             w3,  w3,  #1
+        // If the side threshold is zero, zero out the q threshold.
+        cmp             w7,  #0
+        csel            w6,  wzr, w6,  eq
+        cmp             w10, #0
+        // Keep w9 unchanged so we can store it later in the cols variant.
+        csel            w14, wzr, w9,  eq
+
+        cmp             w4,  #8
+        b.le            3f
+
+        ushl            v26.8h,  v20.8h,  v28.8h
+        ushl            v20.8h,  v20.8h,  v24.8h           // a_edge_side_thr
+        ushl            v25.8h,  v16.8h,  v28.8h
+        ushl            v16.8h,  v16.8h,  v24.8h           // a_edge_q_thr
+
+        // Zero out corresponding q thresholds when the side thresholds are
+        // zero, using cmgt + and.
+        cmgt            v3.8h,   v20.8h,  #0
+        cmgt            v27.8h,  v26.8h,  #0
+
+        cmp             w3,  #1
+
+        and             v16.16b, v16.16b, v3.16b
+        and             v25.16b, v25.16b, v27.16b
+
+        dup             v6.8h,   w14
+        dup             v7.8h,   w10
+        dup             v21.8h,  w6
+        dup             v22.8h,  w7
+
+        stp             q20, q26, [x0, #512]
+        stp             q16, q25, [x0], #(2 * DST_STRIDE)
+        b.lt            4f
+        b.eq            2f
+        // Fallthrough when more than two rows are left.
+1:
+        // Two rows interleaved.
+        // Load masks.
+        ld1r            {v1.8h}, [x1], x13
+        sub             w3,  w3,  #2
+        ld1r            {v3.8h}, [x1], x13
+
+        // Select whether the shifted or unshifted thresholds should be used.
+        cmtst           v0.8h,   v1.8h,   v4.8h
+        cmtst           v1.8h,   v1.8h,   v5.8h
+        cmtst           v2.8h,   v3.8h,   v4.8h
+        cmtst           v3.8h,   v3.8h,   v5.8h
+
+        mov             v24.16b, v0.16b
+        mov             v25.16b, v1.16b
+        mov             v26.16b, v2.16b
+        mov             v27.16b, v3.16b
+
+        bsl             v2.16b,  v21.16b, v6.16b
+        bsl             v3.16b,  v21.16b, v6.16b
+        bsl             v26.16b, v22.16b, v7.16b
+        bsl             v27.16b, v22.16b, v7.16b
+
+        bsl             v0.16b,  v21.16b, v6.16b
+        bsl             v1.16b,  v21.16b, v6.16b
+        bsl             v24.16b, v22.16b, v7.16b
+        bsl             v25.16b, v22.16b, v7.16b
+
+        stp             q26, q27, [x0, #(2 * DST_STRIDE + 512)]
+        stp             q2,  q3,  [x0, #(2 * DST_STRIDE)]
+        stp             q24, q25, [x0, #512]
+        stp             q0,  q1,  [x0], #(4 * DST_STRIDE)
+        cmp             w3,  #1
+        b.gt            1b
+        b.lt            4f
+        // Fallthrough for single row.
+2:
+        ld1r            {v24.8h}, [x1]
+        cmtst           v27.8h,  v24.8h,  v5.8h
+        cmtst           v26.8h,  v24.8h,  v4.8h
+        mov             v25.16b, v27.16b
+        mov             v24.16b, v26.16b
+
+        bsl             v27.16b, v22.16b, v7.16b
+        bsl             v26.16b, v22.16b, v7.16b
+        bsl             v25.16b, v21.16b, v6.16b
+        bsl             v24.16b, v21.16b, v6.16b
+
+        stp             q26, q27, [x0, #512]
+        stp             q24, q25, [x0]
+        ret
+3:
+        // For widths up to 8, we can skip all high-half processing per
+        // iteration.
+        ushl            v20.8h,  v20.8h,  v24.8h           // a_edge_side_thr
+        ushl            v16.8h,  v16.8h,  v24.8h           // a_edge_q_thr
+
+        // Zero out corresponding q thresholds when the side thresholds are
+        // zero, using cmgt + and.
+        cmgt            v3.8h,   v20.8h,  #0
+
+        cmp             w3,  #1
+
+        and             v16.16b, v16.16b, v3.16b
+
+        dup             v6.8h,   w14
+        dup             v7.8h,   w10
+        dup             v21.8h,  w6
+        dup             v22.8h,  w7
+
+        str             q20, [x0, #512]
+        str             q16, [x0], #(2 * DST_STRIDE)
+        b.lt            4f
+        b.eq            2f
+        // Fallthrough when more than two rows are left.
+1:
+        // Two rows interleaved.
+        // Load masks.
+        ld1r            {v0.8h}, [x1], x13
+        sub             w3,  w3,  #2
+        ld1r            {v2.8h}, [x1], x13
+
+        // Select whether the shifted or unshifted thresholds should be used.
+        cmtst           v0.8h,   v0.8h,   v4.8h
+        cmtst           v2.8h,   v2.8h,   v4.8h
+
+        mov             v24.16b, v0.16b
+        mov             v26.16b, v2.16b
+
+        bsl             v0.16b,  v21.16b, v6.16b
+        bsl             v2.16b,  v21.16b, v6.16b
+
+        bsl             v26.16b, v22.16b, v7.16b
+        bsl             v24.16b, v22.16b, v7.16b
+
+        str             q26, [x0, #(2 * DST_STRIDE + 512)]
+        str             q2,  [x0, #(2 * DST_STRIDE)]
+        str             q24, [x0, #512]
+        str             q0,  [x0], #(4 * DST_STRIDE)
+        cmp             w3,  #1
+        b.gt            1b
+        b.lt            4f
+        // Fallthrough for single row.
+2:
+        ld1r            {v24.8h}, [x1]
+        cmtst           v24.8h,  v24.8h,  v4.8h
+        mov             v26.16b, v24.16b
+
+        bsl             v26.16b, v22.16b, v7.16b
+        bsl             v24.16b, v21.16b, v6.16b
+
+        str             q26, [x0, #512]
+        str             q24, [x0]
+4:
+        ret
+endfunc
+
+// void dav2d_setup_thr_cols_sb64_dq_16bpc_neon(pixel (*thr_dst)[16 * 16],
+//                                              const uint16_t (*const mask)[5][4],
+//                                              const pixel thr_lut[2][16],
+//                                              const int w4, const int h4,
+//                                              pixel (*left_thr)[16])
+function setup_thr_cols_sb64_dq_16bpc_neon, export=1
+        mov             x15, x30
+        bl              setup_thr_rows_sb64_dq_16bpc_neon
+        strh            w9,  [x5]
+        strh            w10, [x5, #32]
+        ret             x15
+endfunc

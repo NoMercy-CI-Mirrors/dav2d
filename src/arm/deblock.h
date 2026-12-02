@@ -49,10 +49,10 @@ static ALWAYS_INLINE void deblock_dsp_init_arm(
 #if ARCH_AARCH64
     c->setup_thr_sb_seg[0] = BF(dav2d_setup_thr_cols_sb64_seg, neon);
     c->setup_thr_sb_seg[1] = BF(dav2d_setup_thr_rows_sb64_seg, neon);
-
-#if BITDEPTH == 8
     c->setup_thr_sb_dq[0] = BF(dav2d_setup_thr_cols_sb64_dq, neon);
     c->setup_thr_sb_dq[1] = BF(dav2d_setup_thr_rows_sb64_dq, neon);
+
+#if BITDEPTH == 8
     c->setup_thr_sb_simple = BF(dav2d_setup_thr_sb64_simple, neon);
     c->deblock_sb[0][0] = BF(dav2d_deblock_h_sb64y, neon);
     c->deblock_sb[0][1] = BF(dav2d_deblock_v_sb64y, neon);
