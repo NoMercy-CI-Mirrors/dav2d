@@ -2211,7 +2211,7 @@ static int tip_pred(Dav2dTaskContext *const t,
     const union refpair ref = is_bidir ? f->rf.tip.ref :
         (union refpair) { .pair = f->rf.tip.ref.ref[0] * 0x101 };
     const int refine = opfl && f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_REF &&
-                       f->seq_hdr->refine_mv &&
+                       f->seq_hdr->refine_mv && f->refdist[ref.ref[0]] &&
                        f->refdist[ref.ref[0]] == -f->refdist[ref.ref[1]];
     const int step = 2 << (f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_OUTPUT ?
                            !opfl :
