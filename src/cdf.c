@@ -6393,11 +6393,15 @@ void dav2d_cdf_pri_sec_average(CdfContext *const dst,
 {
 #define pri_sec_average(n1d, type, name) \
     do { \
-        for (int n = 0; n <= n1d; n++) { \
-            /* for n == n1d this averages count without modifying para */ \
+        for (int n = 0; n < n1d; n++) { \
             dst->type.name[n] = (src1##type->name[n] * 7 + \
                                  src2##type->name[n] * 1 + 4) >> 3; \
         } \
+        const CdfParaCount *const src1_pc = (const CdfParaCount*)&src1##type->name[n1d]; \
+        const CdfParaCount *const src2_pc = (const CdfParaCount*)&src2##type->name[n1d]; \
+        CdfParaCount *const dst_pc = (CdfParaCount*)&dst->type.name[n1d]; \
+        dst_pc->count = (src1_pc->count * 7 + src2_pc->count * 1 + 4) >> 3; \
+        dst_pc->para  = src1_pc->para; \
     } while (0)
 
     const CdfModeContext *src1m, *src2m;
