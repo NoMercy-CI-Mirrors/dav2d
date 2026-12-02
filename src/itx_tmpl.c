@@ -40,6 +40,18 @@
 #include "src/scan.h"
 #include "src/tables.h"
 
+/* large transforms can exceed visible frame boundaries. With tip/smvr/opfl
+ * prediction, some of the sub-blocks may skip prediction and be uninitialized.
+ * Using default iclip_pixel() will give msan/valgrind warnings about branches
+ * from uninitialized data. Use a branchless clip as workaround. */
+static ALWAYS_INLINE int itx_iclip_pixel(int v, const int max) {
+    v &= ~(v >> 31);
+    v -= max;
+    return max + (v & (v >> 31));
+}
+#undef iclip_pixel
+#define iclip_pixel(x) itx_iclip_pixel(x, BITDEPTH_MAX)
+
 static void cctx_c(coef *const u, coef *const v, const int16_t angle[3],
                    const size_t sz HIGHBD_DECL_SUFFIX)
 {
