@@ -5289,6 +5289,8 @@ int dav2d_decode_frame_init(Dav2dFrameContext *const f) {
                 f->prefilter_data[pl] = (pixel *) (uv_stride < 0 ?
                     ptr - uv_stride * (prefilter_rows_uv - 1) : ptr);
             }
+        } else {
+            f->prefilter_data[1] = f->prefilter_data[2] = NULL;
         }
     }
 
