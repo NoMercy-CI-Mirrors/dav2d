@@ -56,7 +56,7 @@ static inline int reset_task_cur(const Dav2dContext *const c,
                                  struct TaskThreadData *const ttd,
                                  unsigned frame_idx)
 {
-    const unsigned first = atomic_load_explicit(&ttd->first, memory_order_relaxed);
+    const unsigned first = ttd->first;
     const unsigned reset_seq = atomic_exchange_explicit(&ttd->reset_task_cur, UINT_MAX,
                                                         memory_order_acquire);
     unsigned reset_frame_idx = UINT_MAX;
@@ -305,7 +305,7 @@ void dav2d_task_frame_init(Dav2dFrameContext *const f) {
 
     atomic_store_explicit(&f->task_thread.init_done, 0, memory_order_relaxed);
     f->task_thread.task_cur_prev = NULL;
-    const unsigned first = atomic_load_explicit(&ttd->first, memory_order_relaxed);
+    const unsigned first = ttd->first;
     const unsigned idx = (unsigned)(f - c->fc);
     f->task_thread.seq = (ttd->first_seq +
                           (idx >= first ? idx - first : idx + c->n_fc - first)) & 0x7fffffff;
@@ -457,7 +457,7 @@ static inline Dav2dTask *find_init_task(const Dav2dContext *const c,
                                         struct TaskThreadData *const ttd,
                                         Dav2dFrameContext **const res_f)
 {
-    const unsigned first = atomic_load_explicit(&ttd->first, memory_order_relaxed);
+    const unsigned first = ttd->first;
     for (unsigned i = 0; i < c->n_fc; i++) {
         Dav2dFrameContext *const f = &c->fc[(first + i) % c->n_fc];
         if (atomic_load_explicit(&f->task_thread.init_done, memory_order_relaxed)) continue;
@@ -537,7 +537,7 @@ static Dav2dTask *find_task(const Dav2dContext *const c,
                             Dav2dFrameContext **const res_f,
                             Dav2dTask **const res_prev_t)
 {
-    const unsigned first = atomic_load_explicit(&ttd->first, memory_order_relaxed);
+    const unsigned first = ttd->first;
     while (ttd->cur < c->n_fc) {
         const unsigned cur = ttd->cur;
         Dav2dFrameContext *const f = &c->fc[(first + cur) % c->n_fc];

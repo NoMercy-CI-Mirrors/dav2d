@@ -668,7 +668,7 @@ void dav2d_flush(Dav2dContext *const c) {
             c->fc[i].task_thread.task_cur_prev = NULL;
             atomic_init(&c->fc[i].task_thread.pending_tasks, 0);
         }
-        atomic_init(&c->task_thread.first, 0);
+        c->task_thread.first = 0;
         c->task_thread.cur = c->n_fc;
         atomic_store_explicit(&c->task_thread.reset_task_cur, UINT_MAX, memory_order_relaxed);
         atomic_store_explicit(&c->task_thread.cond_signaled, 0, memory_order_relaxed);

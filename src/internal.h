@@ -139,7 +139,7 @@ struct Dav2dContext {
     struct TaskThreadData {
         pthread_mutex_t lock;
         pthread_cond_t cond;
-        atomic_uint first;
+        unsigned first;
         unsigned first_seq; // 31-bit decode order sequence number of the first frame
         unsigned cur;
         // This is used for delayed reset of the task cur pointer when
