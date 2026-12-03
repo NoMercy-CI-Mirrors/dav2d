@@ -1760,17 +1760,16 @@ static void check_traj_intersect(const refmvs_frame *const rf,
         refmvs_traj_map *const map1 = &map[k][ref1][pos];
         if (map1->n == INVALID_TRAJ) continue;
         const int x1 = x + map1->x;
-        const int k1 = (x1 >> shift) - (x >> shift);
-        if (k1 + 1 != k) continue;
+        assert((x1 >> shift) - (x >> shift) + 1 == k);
         const int x_sb_align = x1 & ~(mfmv_sbsz8 - 1);
         const int x_proj_start = imax(x_sb_align - mfmv_edge, 0);
         const int x_proj_end =
             imin(x_sb_align + mfmv_sbsz8 + rf->mfmv_edge, rf->iw8);
-        if (x < x_proj_start || x >= x_proj_end) continue;
+        assert(x >= x_proj_start && x < x_proj_end);
         const int y1 = y + map1->y;
         const int y_proj_start = y1 & ~(mfmv_sbsz8 - 1);
         const int y_proj_end = imin(y_proj_start + mfmv_sbsz8, rf->ih8);
-        if (y < y_proj_start || y >= y_proj_end) continue;
+        assert(y >= y_proj_start && y < y_proj_end);
         const ptrdiff_t pos1 = (y1 & (sbsz8 - 1)) * stride + x1;
         union tmv *const mv_dst = &rp_traj[ref2][pos1];
         if (mv_dst->n != INVALID_TMV) continue;
@@ -1794,6 +1793,7 @@ static void check_traj_intersect(const refmvs_frame *const rf,
     int y1 = y + apply_sign(abs(mv_in.y) >> 6, mv_in.y);
     int x1 = x + apply_sign(abs(mv_in.x) >> 6, mv_in.x);
     if (imin(y1, x1) < 0 || y1 >= rf->ih8 || x1 >= rf->iw8) return;
+    if ((y1 ^ y) & ~(mfmv_sbsz8 - 1)) return;
     y1 &= mask;
     x1 &= mask;
     const int min_k1 = imax(-1, col_start8_shifted - (x1 >> shift));
@@ -1803,25 +1803,21 @@ static void check_traj_intersect(const refmvs_frame *const rf,
         refmvs_traj_map *const map1 = &map[k][ref2][pos1];
         if (map1->n == INVALID_TRAJ) continue;
         const int x2 = x1 + map1->x;
-        const int k2 = (x2 >> shift) - (x1 >> shift);
-        if (k2 + 1 != k) continue;
+        assert((x2 >> shift) - (x1 >> shift) + 1 == k);
+        const int y2 = y1 + map1->y;
+        const ptrdiff_t pos2 = (y2 & (sbsz8 - 1)) * stride + x2;
+        union tmv *const mv_dst = &rp_traj[ref1][pos2];
+        if (mv_dst->n != INVALID_TMV) continue;
         const int x_sb_align = x2 & ~(mfmv_sbsz8 - 1);
         const int x_proj_start = imax(x_sb_align - mfmv_edge, 0);
         const int x_proj_end =
             imin(x_sb_align + mfmv_sbsz8 + rf->mfmv_edge, rf->iw8);
+        assert(x1 >= x_proj_start && x1 < x_proj_end);
         if (x < x_proj_start || x >= x_proj_end) continue;
-        if (x1 < x_proj_start || x1 >= x_proj_end) continue;
-        const int y2 = y1 + map1->y;
         const int y_proj_start = y2 & ~(mfmv_sbsz8 - 1);
         const int y_proj_end = imin(y_proj_start + mfmv_sbsz8, rf->ih8);
-        if (y < y_proj_start || y >= y_proj_end ||
-            y1 < y_proj_start || y1 >= y_proj_end)
-        {
-            continue;
-        }
-        const ptrdiff_t pos2 = (y2 & (sbsz8 - 1)) * stride + x2;
-        union tmv *const mv_dst = &rp_traj[ref1][pos2];
-        if (mv_dst->n != INVALID_TMV) continue;
+        assert(y1 >= y_proj_start && y1 < y_proj_end);
+        assert(y >= y_proj_start && y < y_proj_end);
         const union tmv *const mv_src = &rp_traj[ref2][pos2];
         const int py = mv_dst->y = iclip(mv_src->y - mv_in.y, -0xffff, 0xffff);
         const int px = mv_dst->x = iclip(mv_src->x - mv_in.x, -0xffff, 0xffff);
