@@ -5730,6 +5730,13 @@ int dav2d_submit_frame(Dav2dContext *const c) {
                                      !dav2d_get_shear_params(&f->frame_hdr->gmv.m[i]) &&
                                      !f->svc[i][0].scale;
         }
+        if (f->frame_hdr->tip.frame_mode &&
+            (f->svc[f->frame_hdr->tip.ref[0]][0].scale ||
+             f->svc[f->frame_hdr->tip.ref[1]][0].scale))
+        {
+            res = DAV2D_ERR(EINVAL);
+            goto error;
+        }
         // Combine opfl/smvr header conditions with S-frame check, because
         // these features are disabled in S-frames, but the header bits exist
         if (f->frame_hdr->frame_type == DAV2D_FRAME_TYPE_SWITCH) {
