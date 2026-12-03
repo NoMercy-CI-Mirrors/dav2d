@@ -2149,7 +2149,7 @@ int dav2d_refmvs_init_frame(refmvs_frame *const rf,
     rf->mfmv_sbsz8 = 8 << mfmv_sbsz;
     rf->mfmv_edge = rf->mfmv_sbsz8 >> (frm_hdr->tmvp_sample_step == 1);
     rf->seq_hdr = seq_hdr;
-    rf->mv_traj = seq_hdr->mv_traj;
+    rf->mv_traj = seq_hdr->mv_traj && frm_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_OUTPUT;
     rf->frm_hdr = frm_hdr;
     rf->iw8 = (frm_hdr->width + 7) >> 3;
     rf->ih8 = (frm_hdr->height + 7) >> 3;
