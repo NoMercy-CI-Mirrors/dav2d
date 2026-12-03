@@ -242,7 +242,7 @@ struct Dav2dTask {
 };
 
 struct Dav2dFrameContext {
-    Dav2dRef *seq_hdr_ref;
+    ALIGN(Dav2dRef *seq_hdr_ref, 64);
     Dav2dSequenceHeader *seq_hdr;
     Dav2dRef *frame_hdr_ref;
     Dav2dFrameHeader *frame_hdr;
