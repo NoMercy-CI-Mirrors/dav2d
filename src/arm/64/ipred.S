@@ -1162,216 +1162,767 @@ jumptable ipred_dc_left_tbl
         .word L(ipred_dc_left_h4)  - ipred_dc_left_tbl
 endjumptable
 
+// Q15 DC reciprocals for w, h in {4, 8, 16, 32, 64}, indexed by (w | h) >> 2.
+// Let n = w + h, k = floor(log2(n)) and i = (w | h) >> 2. Then:
+//   recip[i] = round(2^(k + 9) / n) * 2^(6 - k)
+//
+// This way, DC can be calculated as:
+//   DC = (sum * recip[i] + (1 << 14)) >> 15
+// where sum is the sum of the top w and left h reference samples.
+//
+// E.g. for 4x8, recip[3] = round(4096/12) * 8 = 341 * 8 = 2728.
+//
+// Zero entries are unused: no supported (w, h) pair produces those indices.
+const ipred_dc_recip
+        .short    0, 4096, 2048, 2728, 1024, 1640, 1364, 0
+        .short  512,  910,  820,    0,  682,    0,    0, 0
+        .short  256,  482,  455,    0,  410,    0,    0, 0
+        .short  341
+endconst
+
 // void ipred_dc_8bpc_neon(pixel *dst, const ptrdiff_t stride,
 //                         const pixel *const topleft,
 //                         const int width, const int height, const int a,
 //                         const int max_width, const int max_height);
 function ipred_dc_8bpc_neon, export=1
-        sub             x2,  x2,  w4, uxtw
-        add             w7,  w3,  w4             // width + height
-        clz             w3,  w3
-        clz             w6,  w4
-        dup             v16.8h, w7               // width + height
-        movrel          x5,  ipred_dc_tbl
-        rbit            w7,  w7                  // rbit(width + height)
-        sub             w3,  w3,  #20            // 25 leading bits, minus table offset 5
-        sub             w6,  w6,  #25
-        clz             w7,  w7                  // ctz(width + height)
-        ldrsw           x3,  [x5, w3, uxtw #2]
-        ldrsw           x6,  [x5, w6, uxtw #2]
-        neg             w7,  w7                  // -ctz(width + height)
-        add             x3,  x5,  x3
-        add             x5,  x5,  x6
-        ushr            v16.8h,  v16.8h,  #1     // (width + height) >> 1
-        dup             v17.8h,  w7              // -ctz(width + height)
-        add             x6,  x0,  x1
-        lsl             x1,  x1,  #1
-        br              x5
+        // x0 = dst, x1 = stride, x2 = topleft, w3 = width, w4 = height,
+        // w5 = flags (including BIT_IBP); incoming w6/w7 are unused.
+        orr             w8,  w3,  w4               // width | height
+        clz             w11, w3                    // leading zeros in width
+        lsr             w8,  w8,  #2               // reciprocal table index
+        movrel          x9,  ipred_dc_recip        // reciprocal table base
+        clz             w6,  w4                    // leading zeros in height
+        ldrh            w9,  [x9, x8, lsl #1]      // Q15 DC divisor reciprocal
+        movrel          x13, ipred_dc_tbl          // jump table base
+        sub             w6,  w6,  #25              // height entry index (0..4)
+        sub             w11, w11, #20              // width entry index (5..9)
+        dup             v16.4h,  w9                // Q15 reciprocal for all widths
+        ldrsw           x12, [x13, x6,  lsl #2]    // height handler offset
+        ldrsw           x11, [x13, x11, lsl #2]    // width handler offset
+        lsl             x7,  x1,  #1               // 2 * stride
+        add             x12, x13, x12              // height handler address
+        add             x11, x13, x11              // width handler address
+        br              x12                        // sum left edge first
 
+        // Height handlers reduce the left edge into h0. x2 points to the
+        // top-left sample; left samples precede it. x11 selects the width
+        // handler, which consumes this sum after the indirect branch.
 L(ipred_dc_h4):
+        // 4 left samples.
         AARCH64_VALID_JUMP_TARGET
-        ld1             {v0.s}[0],  [x2], #4
-        ins             v0.s[1], wzr
+        ldr             s0,  [x2, #-4]
         uaddlv          h0,      v0.8b
-        add             x2,  x2,  #1
-        br              x3
-L(ipred_dc_w4):
-        AARCH64_VALID_JUMP_TARGET
-        ld1             {v1.s}[0],  [x2]
-        ins             v1.s[1], wzr
-        add             v0.4h,   v0.4h,   v16.4h
-        uaddlv          h1,      v1.8b
-        cmp             w4,  #4
-        add             v0.4h,   v0.4h,   v1.4h
-        ushl            v0.4h,   v0.4h,   v17.4h
-        b.eq            1f
-        // h = 8/16
-        mov             w16, #(0x3334/2)
-        movk            w16, #(0x5556/2), lsl #16
-        add             w17, w4,  w4  // w17 = 2*h = 16 or 32
-        lsr             w16, w16, w17
-        dup             v16.4h,  w16
-        sqdmulh         v0.4h,   v0.4h,   v16.4h
-1:
-        dup             v0.8b,   v0.b[0]
-2:
-        st1             {v0.s}[0],  [x0], x1
-        st1             {v0.s}[0],  [x6], x1
-        subs            w4,  w4,  #4
-        st1             {v0.s}[0],  [x0], x1
-        st1             {v0.s}[0],  [x6], x1
-        b.gt            2b
-        ret
+        br              x11
 
 L(ipred_dc_h8):
+        // 8 left samples.
         AARCH64_VALID_JUMP_TARGET
-        ld1             {v0.8b},  [x2], #8
+        ldr             d0,  [x2, #-8]
         uaddlv          h0,      v0.8b
-        add             x2,  x2,  #1
-        br              x3
-L(ipred_dc_w8):
-        AARCH64_VALID_JUMP_TARGET
-        ld1             {v1.8b},  [x2]
-        add             v0.4h,   v0.4h,   v16.4h
-        uaddlv          h1,      v1.8b
-        cmp             w4,  #8
-        add             v0.4h,   v0.4h,   v1.4h
-        ushl            v0.4h,   v0.4h,   v17.4h
-        b.eq            1f
-        // h = 4/16/32
-        cmp             w4,  #32
-        mov             w16, #(0x3334/2)
-        mov             w17, #(0x5556/2)
-        csel            w16, w16, w17, eq
-        dup             v16.4h,  w16
-        sqdmulh         v0.4h,   v0.4h,   v16.4h
-1:
-        dup             v0.8b,   v0.b[0]
-2:
-        st1             {v0.8b},  [x0], x1
-        st1             {v0.8b},  [x6], x1
-        subs            w4,  w4,  #4
-        st1             {v0.8b},  [x0], x1
-        st1             {v0.8b},  [x6], x1
-        b.gt            2b
-        ret
+        br              x11
 
 L(ipred_dc_h16):
+        // 16 left samples.
         AARCH64_VALID_JUMP_TARGET
-        ld1             {v0.16b}, [x2], #16
+        ldr             q0,  [x2, #-16]
         uaddlv          h0,      v0.16b
-        add             x2,  x2,  #1
-        br              x3
-L(ipred_dc_w16):
-        AARCH64_VALID_JUMP_TARGET
-        ld1             {v1.16b}, [x2]
-        add             v0.4h,   v0.4h,   v16.4h
-        uaddlv          h1,      v1.16b
-        cmp             w4,  #16
-        add             v0.4h,   v0.4h,   v1.4h
-        ushl            v0.4h,   v0.4h,   v17.4h
-        b.eq            1f
-        // h = 4/8/32/64
-        tst             w4,  #(32+16+8) // 16 added to make a consecutive bitmask
-        mov             w16, #(0x3334/2)
-        mov             w17, #(0x5556/2)
-        csel            w16, w16, w17, eq
-        dup             v16.4h,  w16
-        sqdmulh         v0.4h,   v0.4h,   v16.4h
-1:
-        dup             v0.16b,  v0.b[0]
-2:
-        st1             {v0.16b}, [x0], x1
-        st1             {v0.16b}, [x6], x1
-        subs            w4,  w4,  #4
-        st1             {v0.16b}, [x0], x1
-        st1             {v0.16b}, [x6], x1
-        b.gt            2b
-        ret
+        br              x11
 
 L(ipred_dc_h32):
+        // 32 left samples.
         AARCH64_VALID_JUMP_TARGET
-        ld1             {v0.16b, v1.16b}, [x2], #32
+        ldr             q0,  [x2, #-32]
+        ldr             q1,  [x2, #-16]
         uaddlv          h0,      v0.16b
         uaddlv          h1,      v1.16b
-        add             x2,  x2,  #1
         add             v0.4h,   v0.4h,   v1.4h
-        br              x3
-L(ipred_dc_w32):
-        AARCH64_VALID_JUMP_TARGET
-        ld1             {v1.16b, v2.16b}, [x2]
-        add             v0.4h,   v0.4h,   v16.4h
-        uaddlv          h1,      v1.16b
-        uaddlv          h2,      v2.16b
-        cmp             w4,  #32
-        add             v0.4h,   v0.4h,   v1.4h
-        add             v0.4h,   v0.4h,   v2.4h
-        ushl            v4.4h,   v0.4h,   v17.4h
-        b.eq            1f
-        // h = 8/16/64
-        cmp             w4,  #8
-        mov             w16, #(0x3334/2)
-        mov             w17, #(0x5556/2)
-        csel            w16, w16, w17, eq
-        dup             v16.4h,  w16
-        sqdmulh         v4.4h,   v4.4h,   v16.4h
-1:
-        dup             v0.16b,  v4.b[0]
-        dup             v1.16b,  v4.b[0]
-2:
-        st1             {v0.16b, v1.16b}, [x0], x1
-        st1             {v0.16b, v1.16b}, [x6], x1
-        subs            w4,  w4,  #4
-        st1             {v0.16b, v1.16b}, [x0], x1
-        st1             {v0.16b, v1.16b}, [x6], x1
-        b.gt            2b
-        ret
+        br              x11
 
 L(ipred_dc_h64):
+        // 64 left samples.
         AARCH64_VALID_JUMP_TARGET
-        ld1             {v0.16b, v1.16b, v2.16b, v3.16b}, [x2], #64
+        ldr             q0,  [x2, #-64]
+        ldr             q1,  [x2, #-48]
+        ldr             q2,  [x2, #-32]
+        ldr             q3,  [x2, #-16]
         uaddlv          h0,      v0.16b
         uaddlv          h1,      v1.16b
         uaddlv          h2,      v2.16b
         uaddlv          h3,      v3.16b
         add             v0.4h,   v0.4h,   v1.4h
         add             v2.4h,   v2.4h,   v3.4h
-        add             x2,  x2,  #1
         add             v0.4h,   v0.4h,   v2.4h
-        br              x3
-L(ipred_dc_w64):
+        br              x11
+
+        // Width handlers add the top edge (starting at x2+1) to h0, then
+        // use SQRDMULH with the Q15 reciprocal in v16 to compute
+        // DC = (sum * reciprocal + 16384) >> 15.
+        // BIT_IBP selects partial filling followed by boundary interpolation.
+        // Otherwise fill four rows per iteration: w4 counts remaining rows,
+        // x7 = 2*stride, and widths >= 8 use x0/x6 as alternating row streams.
+        //
+        // This division matches dc_gen() in the C implementation.
+        // The sum is at most 128*255 = 32640, so signed 16-bit math is safe.
+L(ipred_dc_w4):
+        // 4 top samples; replicate DC in v0 for row stores.
         AARCH64_VALID_JUMP_TARGET
-        ld1             {v1.16b, v2.16b, v3.16b, v4.16b}, [x2]
-        add             v0.4h,   v0.4h,   v16.4h
+        ldur            s1,  [x2, #1]
+        uaddlv          h1,      v1.8b
+        add             v0.4h,   v0.4h,   v1.4h
+
+        sqrdmulh        v0.4h,   v0.4h,   v16.4h
+        dup             v0.8b,   v0.b[0]           // DC for row stores and IBP
+        tbnz            w5,  #BIT_IBP, L(ipred_dc_ibp_fill_w4)
+        add             x8,  x1,  x7               // 3 * stride
+1:
+        subs            w4,  w4,  #4
+        str             s0,  [x0]
+        str             s0,  [x0, x1]
+        str             s0,  [x0, x7]
+        str             s0,  [x0, x8]
+        add             x0,  x0,  x1, lsl #2
+        b.gt            1b
+        ret
+
+L(ipred_dc_w8):
+        // 8 top samples; replicate DC in SIMD registers for row stores.
+        AARCH64_VALID_JUMP_TARGET
+        ldur            d1,  [x2, #1]
+        uaddlv          h1,      v1.8b
+        add             v0.4h,   v0.4h,   v1.4h
+
+        sqrdmulh        v0.4h,   v0.4h,   v16.4h
+        dup             v0.8b,   v0.b[0]           // DC for filling and IBP
+        tbnz            w5,  #BIT_IBP, L(ipred_dc_ibp_fill_w8)
+
+        add             x6,  x0,  x1
+        lsl             x8,  x7,  #1               // 4 * stride
+1:
+        str             d0,  [x0, x7]
+        str             d0,  [x6, x7]
+        subs            w4,  w4,  #4
+        st1             {v0.8b},  [x0], x8
+        st1             {v0.8b},  [x6], x8
+        b.gt            1b
+        ret
+
+L(ipred_dc_w16):
+        // 16 top samples; replicate DC in SIMD registers for row stores.
+        AARCH64_VALID_JUMP_TARGET
+        ldur            q1,  [x2, #1]
+        uaddlv          h1,      v1.16b
+        add             v0.4h,   v0.4h,   v1.4h
+
+        sqrdmulh        v0.4h,   v0.4h,   v16.4h
+        dup             v0.16b,  v0.b[0]           // DC for filling and IBP
+        tbnz            w5,  #BIT_IBP, L(ipred_dc_ibp_fill_w16)
+
+        add             x6,  x0,  x1
+        lsl             x8,  x7,  #1               // 4 * stride
+1:
+        str             q0,  [x0, x7]
+        str             q0,  [x6, x7]
+        subs            w4,  w4,  #4
+        st1             {v0.16b}, [x0], x8
+        st1             {v0.16b}, [x6], x8
+        b.gt            1b
+        ret
+
+L(ipred_dc_w32):
+        // 32 top samples; replicate DC in SIMD registers for row stores.
+        AARCH64_VALID_JUMP_TARGET
+        ldur            q1,  [x2, #1]
+        ldur            q2,  [x2, #17]
+        uaddlv          h1,      v1.16b
+        uaddlv          h2,      v2.16b
+        add             v0.4h,   v0.4h,   v1.4h
+        add             v0.4h,   v0.4h,   v2.4h
+
+        sqrdmulh        v0.4h,   v0.4h,   v16.4h
+        dup             v1.16b,  v0.b[0]           // second half of each row
+        dup             v0.16b,  v0.b[0]           // DC for filling and IBP
+        tbnz            w5,  #BIT_IBP, L(ipred_dc_ibp_fill_w32)
+        add             x6,  x0,  x1
+1:
+        st1             {v0.16b, v1.16b}, [x0], x7
+        st1             {v0.16b, v1.16b}, [x6], x7
+        subs            w4,  w4,  #4
+        st1             {v0.16b, v1.16b}, [x0], x7
+        st1             {v0.16b, v1.16b}, [x6], x7
+        b.gt            1b
+        ret
+
+L(ipred_dc_w64):
+        // 64 top samples; replicate DC in SIMD registers for row stores.
+        AARCH64_VALID_JUMP_TARGET
+        ldur            q1,  [x2, #1]
+        ldur            q2,  [x2, #17]
+        ldur            q3,  [x2, #33]
+        ldur            q4,  [x2, #49]
         uaddlv          h1,      v1.16b
         uaddlv          h2,      v2.16b
         uaddlv          h3,      v3.16b
         uaddlv          h4,      v4.16b
         add             v1.4h,   v1.4h,   v2.4h
         add             v3.4h,   v3.4h,   v4.4h
-        cmp             w4,  #64
         add             v0.4h,   v0.4h,   v1.4h
         add             v0.4h,   v0.4h,   v3.4h
-        ushl            v4.4h,   v0.4h,   v17.4h
-        b.eq            1f
-        // h = 16/32
-        mov             w16, #(0x5556/2)
-        movk            w16, #(0x3334/2), lsl #16
-        lsr             w16, w16, w4
-        dup             v16.4h,  w16
-        sqdmulh         v4.4h,   v4.4h,   v16.4h
+
+        sqrdmulh        v0.4h,   v0.4h,   v16.4h
+        dup             v0.16b,  v0.b[0]           // DC for filling and IBP
+        tbnz            w5,  #BIT_IBP, L(ipred_dc_ibp_fill_w64)
+        add             x6,  x0,  x1
 1:
-        dup             v0.16b,  v4.b[0]
-        dup             v1.16b,  v4.b[0]
-        dup             v2.16b,  v4.b[0]
-        dup             v3.16b,  v4.b[0]
-2:
-        st1             {v0.16b, v1.16b, v2.16b, v3.16b}, [x0], x1
-        st1             {v0.16b, v1.16b, v2.16b, v3.16b}, [x6], x1
+        stp             q0,  q0,  [x0]
+        stp             q0,  q0,  [x0, #32]
+        add             x0,  x0,  x7
         subs            w4,  w4,  #4
-        st1             {v0.16b, v1.16b, v2.16b, v3.16b}, [x0], x1
-        st1             {v0.16b, v1.16b, v2.16b, v3.16b}, [x6], x1
-        b.gt            2b
+        stp             q0,  q0,  [x6]
+        stp             q0,  q0,  [x6, #32]
+        add             x6,  x6,  x7
+        stp             q0,  q0,  [x0]
+        stp             q0,  q0,  [x0, #32]
+        add             x0,  x0,  x7
+        stp             q0,  q0,  [x6]
+        stp             q0,  q0,  [x6, #32]
+        add             x6,  x6,  x7
+        b.gt            1b
+        ret
+
+        // Fill the rows below the top quarter with DC. Width = 64
+        // skips the left quarter, which the left pass fills separately.
+L(ipred_dc_ibp_fill_w4):
+        // These fillers write plain DC, not interpolated pixels. The top
+        // quarter is left for the top pass; the left pass overwrites its columns.
+        // Skip the top quarter: w11 = height/4, w14 = remaining rows,
+        // x6 = first row to fill. Handle 3/6 rows directly, otherwise four at a time.
+        lsr             w11, w4,  #2
+        sub             w14, w4,  w11
+        madd            x6,  x1,  x11, x0
+        cmp             w14, #6
+        b.gt            4f                         // more than six rows: use four-row loop
+        b.eq            6f                         // six rows: fully unrolled fill
+        str             s0,  [x6]
+        str             s0,  [x6, x1]
+        str             s0,  [x6, x7]
+        b               L(ipred_dc_ibp)            // DC fill complete; interpolate boundaries
+6:
+        add             x11, x6,  x1
+        lsl             x8,  x7,  #1               // 4 * stride
+        str             s0,  [x6]
+        str             s0,  [x11]
+        str             s0,  [x6,  x7]
+        str             s0,  [x11, x7]
+        str             s0,  [x6,  x8]
+        str             s0,  [x11, x8]
+        b               L(ipred_dc_ibp)            // DC fill complete; interpolate boundaries
+4:
+        add             x8,  x1,  x7               // 3 * stride
+1:
+        str             s0,  [x6]
+        str             s0,  [x6, x1]
+        subs            w14, w14, #4
+        str             s0,  [x6, x7]
+        str             s0,  [x6, x8]
+        add             x6,  x6,  x1, lsl #2
+        b.gt            1b                         // more rows to fill
+        b               L(ipred_dc_ibp)            // DC fill complete; interpolate boundaries
+
+L(ipred_dc_ibp_fill_w8):
+        // Skip the top quarter: w11 = height/4, w14 = remaining rows,
+        // x6 = first row to fill. Handle 3/6 rows directly, otherwise four at a time.
+        lsr             w11, w4,  #2
+        sub             w14, w4,  w11
+        madd            x6,  x1,  x11, x0
+        cmp             w14, #6
+        b.gt            4f                         // more than six rows: use four-row loop
+        b.eq            6f                         // six rows: fully unrolled fill
+        str             d0,  [x6]
+        str             d0,  [x6, x1]
+        str             d0,  [x6, x7]
+        b               L(ipred_dc_ibp)            // DC fill complete; interpolate boundaries
+6:
+        add             x11, x6,  x1
+        lsl             x8,  x7,  #1               // 4 * stride
+        str             d0,  [x6]
+        str             d0,  [x11]
+        str             d0,  [x6,  x7]
+        str             d0,  [x11, x7]
+        str             d0,  [x6,  x8]
+        str             d0,  [x11, x8]
+        b               L(ipred_dc_ibp)            // DC fill complete; interpolate boundaries
+4:
+        add             x11, x6,  x1
+        lsl             x8,  x7,  #1               // 4 * stride
+1:
+        str             d0,  [x6,  x7]
+        str             d0,  [x11, x7]
+        subs            w14, w14, #4
+        st1             {v0.8b},  [x6],  x8
+        st1             {v0.8b},  [x11], x8
+        b.gt            1b                         // more rows to fill
+        b               L(ipred_dc_ibp)            // DC fill complete; interpolate boundaries
+
+L(ipred_dc_ibp_fill_w16):
+        // Skip the top quarter: w11 = height/4, w14 = remaining rows,
+        // x6 = first row to fill. Handle 3/6 rows directly, otherwise four at a time.
+        lsr             w11, w4,  #2
+        sub             w14, w4,  w11
+        madd            x6,  x1,  x11, x0
+        cmp             w14, #6
+        b.gt            4f                         // more than six rows: use four-row loop
+        b.eq            6f                         // six rows: fully unrolled fill
+        str             q0,  [x6]
+        str             q0,  [x6, x1]
+        str             q0,  [x6, x7]
+        b               L(ipred_dc_ibp)            // DC fill complete; interpolate boundaries
+6:
+        add             x11, x6,  x1
+        lsl             x8,  x7,  #1               // 4 * stride
+        str             q0,  [x6]
+        str             q0,  [x11]
+        str             q0,  [x6,  x7]
+        str             q0,  [x11, x7]
+        str             q0,  [x6,  x8]
+        str             q0,  [x11, x8]
+        b               L(ipred_dc_ibp)            // DC fill complete; interpolate boundaries
+4:
+        add             x11, x6,  x1
+        lsl             x8,  x7,  #1               // 4 * stride
+1:
+        str             q0,  [x6,  x7]
+        str             q0,  [x11, x7]
+        subs            w14, w14, #4
+        st1             {v0.16b}, [x6],  x8
+        st1             {v0.16b}, [x11], x8
+        b.gt            1b                         // more rows to fill
+        b               L(ipred_dc_ibp)            // DC fill complete; interpolate boundaries
+
+L(ipred_dc_ibp_fill_w32):
+        // Fill below the top quarter: handle 3/6 rows directly, otherwise
+        // four at a time. w14 counts rows; x6/x11 are alternating rows.
+        lsr             w11, w4,  #2
+        sub             w14, w4,  w11
+        madd            x6,  x1,  x11, x0
+        cmp             w14, #6
+        b.gt            4f                         // more than six rows: use four-row loop
+        b.eq            6f                         // six rows: fully unrolled fill
+        add             x11, x6,  x1
+        add             x8,  x6,  x7
+        stp             q0,  q1,  [x6]
+        stp             q0,  q1,  [x11]
+        stp             q0,  q1,  [x8]
+        b               L(ipred_dc_ibp)
+6:
+        add             x11, x6,  x1
+        st1             {v0.16b, v1.16b}, [x6],  x7
+        st1             {v0.16b, v1.16b}, [x11], x7
+        st1             {v0.16b, v1.16b}, [x6],  x7
+        st1             {v0.16b, v1.16b}, [x11], x7
+        stp             q0,  q1,  [x6]
+        stp             q0,  q1,  [x11]
+        b               L(ipred_dc_ibp)
+4:
+        add             x11, x6,  x1
+1:
+        st1             {v0.16b, v1.16b}, [x6],  x7
+        st1             {v0.16b, v1.16b}, [x11], x7
+        subs            w14, w14, #4
+        st1             {v0.16b, v1.16b}, [x6],  x7
+        st1             {v0.16b, v1.16b}, [x11], x7
+        b.gt            1b                         // more rows to fill
+        b               L(ipred_dc_ibp)            // DC fill complete; interpolate boundaries
+
+L(ipred_dc_ibp_fill_w64):
+        // Fill columns 16..63 using two independent row pointers (x6/x11).
+        // Three rows are special-cased; all other fill heights are even.
+        lsr             w8,  w4,  #2               // top rows = height / 4
+        add             x6,  x0,  #16
+        sub             w14, w4,  w4, lsr #2       // fill rows = height - height / 4
+        madd            x6,  x1,  x8,  x6          // first fill row, column 16
+        cmp             w14, #3
+        add             x11, x6,  x1
+        mov             v1.16b,  v0.16b
+        mov             v2.16b,  v0.16b
+        b.eq            2f                         // three rows: fully unrolled fill
+1:
+        subs            w14, w14, #2
+        st1             {v0.16b, v1.16b, v2.16b}, [x6],  x7
+        st1             {v0.16b, v1.16b, v2.16b}, [x11], x7
+        b.gt            1b                         // more rows to fill
+        b               L(ipred_dc_ibp)            // DC fill complete; interpolate boundaries
+2:
+        st1             {v0.16b, v1.16b, v2.16b}, [x6],  x7
+        st1             {v0.16b, v1.16b, v2.16b}, [x11], x7
+        st1             {v0.16b, v1.16b, v2.16b}, [x6],  x7
+
+L(ipred_dc_ibp):
+        // Overlay the top and left IBP quarters with the rounded blend
+        // (edge * (256 - weight) + dc * weight + 128) >> 8.
+        // Top spans up to 24 pixels use the equivalent numerator
+        // (top << 8) + 128 + (dc - top) * weight, caching the row invariants.
+        // Full 32/64-pixel spans compute dc * weight + 128 per row instead.
+        // The top pass starts at column zero except for 32x64, where it starts at 8.
+        // For narrower blocks with width < height, the left pass overwrites
+        // the overlapping columns after the full-width top stores.
+        lsr             w14, w4,  #2               // number of rows
+        add             x15, x2,  #1               // first top sample
+        mov             x6,  x0                    // row cursor; preserve x0 for the left pass
+        movrel          x7,  ibp_weights2x
+        add             x7,  x7,  x14
+
+        cmp             w3,  #32
+        b.gt            L(ipred_dc_ibp_top_64)     // 64 top pixels to blend
+        b.eq            L(ipred_dc_ibp_top_32)     // 32-wide block; check height there
+        cmp             w3,  #8
+        b.gt            L(ipred_dc_ibp_top_16)     // 16 top pixels to blend
+        b.eq            L(ipred_dc_ibp_top_8)      // otherwise fall through to width 4
+
+L(ipred_dc_ibp_top_4):
+        // Cache dc-edge in v4 and (edge << 8) + 128 in v2; only four lanes are used.
+        // x7 advances through row weights; x6 advances by stride, w14 counts rows.
+        ldr             s3,  [x15]                 // v3.b[0..3] = four top samples
+        movi            v17.8b,  #128              // 128 in each byte for ZIP rounding bias
+        usubl           v4.8h,   v0.8b,   v3.8b    // dc - top, widened to 16 bits
+        zip1            v2.8b,   v17.8b,  v3.8b    // (top << 8) + 128
+2:
+        ldr             b1,  [x7], #1              // v1.h[0] = zero-extended row weight
+        subs            w14, w14, #1
+        mul             v3.4h,   v4.4h,   v1.h[0]  // (dc - top) * row weight
+        addhn           v3.8b,   v3.8h,   v2.8h    // add top and rounding, take high byte
+        str             s3,  [x6]
+        add             x6,  x6,  x1
+        b.gt            2b                         // more top-quarter rows
+        b               L(ipred_dc_ibp_left)       // top rows complete; interpolate left columns
+
+L(ipred_dc_ibp_top_8):
+        // v4 = dc-edge; v2 = (edge << 8)+128, cached across rows.
+        // x7 advances through row weights; x6 advances by stride, w14 counts rows.
+        ldr             d3,  [x15]                 // v3.b[0..7] = eight top samples
+        movi            v17.16b, #128              // 128 in each byte for ZIP rounding bias
+        usubl           v4.8h,   v0.8b,   v3.8b    // dc - top, widened to 16 bits
+        zip1            v2.16b,  v17.16b, v3.16b   // (top << 8) + 128
+2:
+        ldr             b1,  [x7], #1              // v1.h[0] = zero-extended row weight
+        subs            w14, w14, #1
+        mul             v3.8h,   v4.8h,   v1.h[0]  // (dc - top) * row weight
+        addhn           v3.8b,   v3.8h,   v2.8h
+        st1             {v3.8b}, [x6], x1
+        b.gt            2b                         // more top-quarter rows
+        b               L(ipred_dc_ibp_left)       // top rows complete; interpolate left columns
+
+L(ipred_dc_ibp_top_16):
+        // v6/v5 = dc-edge; v2/v16 = (edge << 8)+128, cached across rows.
+        // x7 advances through row weights; x6 advances by stride, w14 counts rows.
+        ldr             q3,  [x15]                 // v3 = top samples 0..15
+        movi            v17.16b, #128              // 128 in each byte for ZIP rounding bias
+        // Precompute dc - top and top * 256 + 128 for both halves.
+        usubl           v6.8h,   v0.8b,   v3.8b
+        usubl2          v5.8h,   v0.16b,  v3.16b
+        zip1            v2.16b,  v17.16b, v3.16b
+        zip2            v16.16b, v17.16b, v3.16b
+2:
+        ldr             b1,  [x7], #1              // v1.h[0] = zero-extended row weight
+        subs            w14, w14, #1
+        mul             v3.8h,   v6.8h,   v1.h[0]  // (dc - top) * row weight
+        mul             v4.8h,   v5.8h,   v1.h[0]
+        addhn           v3.8b,   v3.8h,   v2.8h    // (top*256 + difference*weight + 128) >> 8
+        addhn           v4.8b,   v4.8h,   v16.8h
+        st1             {v3.8b, v4.8b}, [x6], x1
+        b.gt            2b                         // more top-quarter rows
+        b               L(ipred_dc_ibp_left)       // top rows complete; interpolate left columns
+
+L(ipred_dc_ibp_top_24):
+        // Skip the left eight columns of a 32x64 block. Cache dc-top
+        // in v2-v4 and (top << 8) + 128 in v23-v25.
+        ldr             d19, [x15, #8]             // top samples 8..15
+        ldr             q20, [x15, #16]            // top samples 16..31
+        movi            v31.16b, #128
+        add             x6,  x6,  #8               // first destination column is 8
+        usubl           v2.8h,   v0.8b,   v19.8b
+        usubl           v3.8h,   v0.8b,   v20.8b
+        usubl2          v4.8h,   v0.16b,  v20.16b
+        zip1            v23.16b, v31.16b, v19.16b
+        zip1            v24.16b, v31.16b, v20.16b
+        zip2            v25.16b, v31.16b, v20.16b
+1:
+        ldr             b1,  [x7], #1              // v1.h[0] = zero-extended row weight
+        subs            w14, w14, #1
+        mul             v19.8h,  v2.8h,   v1.h[0]
+        mul             v20.8h,  v3.8h,   v1.h[0]
+        mul             v21.8h,  v4.8h,   v1.h[0]
+        addhn           v19.8b,  v23.8h,  v19.8h
+        addhn           v20.8b,  v24.8h,  v20.8h
+        addhn           v21.8b,  v25.8h,  v21.8h
+        str             d19, [x6]
+        stp             d20, d21, [x6, #8]
+        add             x6,  x6,  x1
+        b.gt            1b                         // more top-quarter rows
+        b               L(ipred_dc_ibp_left)       // top rows complete; interpolate left columns
+
+L(ipred_dc_ibp_top_32):
+        // Cache 32 top samples; compute dc*weight+128 scalarly in w9.
+        // v1 = 256-weight, v2 = dc * weight + 128; independent narrowing pairs
+        // assemble the output vectors for one post-indexed row store.
+        // This way less setup is needed and less live registers than the smaller cases.
+        cmp             w3,  w4
+        b.lt            L(ipred_dc_ibp_top_24)     // 32x64: blend the rightmost 24 pixels
+        ldp             q3,  q4,  [x15]            // v3 = top[0..15], v4 = top[16..31]
+        umov            w5,  v0.b[0]               // scalar DC for row interpolation
+        mov             w10, #128                  // rounding bias
+1:
+        ldrb            w9,  [x7], #1              // w9 = current row weight; advance x7
+        subs            w14, w14, #1
+        neg             w8,  w9                    // low byte = 256 - row weight
+        madd            w9,  w5,  w9,  w10         // w9 = dc * row weight + 128
+        dup             v1.16b,  w8                // inverse row weight in each byte
+        umull           v5.8h,   v3.8b,   v1.8b
+        umull2          v6.8h,   v3.16b,  v1.16b
+        dup             v2.8h,   w9                // dc * row weight + 128 in each halfword
+        umull           v7.8h,   v4.8b,   v1.8b
+        addhn           v19.8b,  v2.8h,   v5.8h
+        umull2          v16.8h,  v4.16b,  v1.16b
+        addhn2          v19.16b, v2.8h,   v6.8h
+        addhn           v20.8b,  v2.8h,   v7.8h
+        addhn2          v20.16b, v2.8h,   v16.8h
+        st1             {v19.16b, v20.16b}, [x6], x1
+        b.gt            1b                         // more top-quarter rows
+        b               L(ipred_dc_ibp_left)       // top rows complete; interpolate left columns
+
+L(ipred_dc_ibp_top_64):
+        // Cache 64 top samples; compute dc*weight+128 scalarly in w9.
+        // v1 = 256-weight, v2 = dc * weight + 128; independent narrowing pairs
+        // assemble the output vectors for one post-indexed row store.
+        ldp             q3,  q4,  [x15]            // v3 = top[0..15], v4 = top[16..31]
+        ldp             q5,  q6,  [x15, #32]       // v5 = top[32..47], v6 = top[48..63]
+        umov            w5,  v0.b[0]               // scalar DC for row interpolation
+        mov             w10, #128                  // rounding bias
+1:
+        ldrb            w9,  [x7], #1              // w9 = current row weight; advance x7
+        subs            w14, w14, #1
+        neg             w8,  w9                    // low byte = 256 - row weight
+        madd            w9,  w5,  w9,  w10         // w9 = dc * row weight + 128
+        dup             v1.16b,  w8                // inverse row weight in each byte
+        dup             v2.8h,   w9                // dc * row weight + 128 in each halfword
+        umull           v7.8h,   v3.8b,   v1.8b
+        umull2          v16.8h,  v3.16b,  v1.16b
+        addhn           v19.8b,  v2.8h,   v7.8h
+        umull           v7.8h,   v4.8b,   v1.8b
+        addhn2          v19.16b, v2.8h,   v16.8h
+        umull2          v16.8h,  v4.16b,  v1.16b
+        addhn           v20.8b,  v2.8h,   v7.8h
+        umull           v7.8h,   v5.8b,   v1.8b
+        addhn2          v20.16b, v2.8h,   v16.8h
+        umull2          v16.8h,  v5.16b,  v1.16b
+        addhn           v21.8b,  v2.8h,   v7.8h
+        umull           v7.8h,   v6.8b,   v1.8b
+        addhn2          v21.16b, v2.8h,   v16.8h
+        umull2          v16.8h,  v6.16b,  v1.16b
+        addhn           v22.8b,  v2.8h,   v7.8h
+        addhn2          v22.16b, v2.8h,   v16.8h
+        st1             {v19.16b, v20.16b, v21.16b, v22.16b}, [x6], x1
+        b.gt            1b                         // more top-quarter rows
+
+L(ipred_dc_ibp_left):
+        // Left quarter. Rows already handled by the top quarter are skipped
+        // when width >= height.
+        lsr             w14, w4,  #2
+        lsr             w15, w3,  #2
+        cmp             w3,  w4
+        csel            w6,  w14, wzr, ge          // y_start
+        sub             w14, w4,  w6               // number of rows
+        movrel          x7,  ibp_weights2x
+        madd            x0,  x1,  x6,  x0
+        sub             x3,  x2,  x6
+        add             x7,  x7,  x15
+
+        // Select the left-quarter width, largest first.
+        // x7 addresses column weights; w14 counts rows still to blend.
+        cmp             w15, #8
+        b.gt            L(ipred_dc_ibp_left_16)    // 16 is the only width greater than 8
+        b.eq            L(ipred_dc_ibp_left_8)     // 8 left columns
+        cmp             w15, #2
+        b.gt            L(ipred_dc_ibp_left_4)     // 4 is the only remaining width greater than 2
+        b.eq            L(ipred_dc_ibp_left_2)     // two columns; otherwise fall through to one
+
+L(ipred_dc_ibp_left_1):
+        // One column: scalar interpolation with fixed weight w8 and DC w5.
+        // x3 walks backward through left samples; x0 walks down destination rows.
+        // Handle three rows directly; otherwise process two rows per iteration.
+        umov            w5,  v0.b[0]               // dc
+        cmp             w14, #3
+        ldrb            w8,  [x7]                  // fixed weight for the single left column
+        mov             w10, #128
+        b.eq            2f                         // three rows: fully unrolled interpolation
+1:
+        ldurb           w9,  [x3, #-1]             // left sample for the first row
+        ldrb            w12, [x3, #-2]!            // left sample for the second row
+        sub             w11, w5,  w9               // dc - left
+        sub             w13, w5,  w12
+        madd            w11, w11, w8,  w10         // (dc - left) * weight + 128
+        madd            w13, w13, w8,  w10
+        subs            w14, w14, #2
+        // Only the low byte is stored, so logical shift also handles
+        // negative differences correctly modulo 256.
+        add             w9,  w9,  w11, lsr #8      // left + rounded weighted difference
+        add             w12, w12, w13, lsr #8
+        strb            w9,  [x0]
+        strb            w12, [x0, x1]
+        add             x0,  x0,  x1, lsl #1
+        b.gt            1b                         // more rows in the left quarter
+        ret
+2:
+        ldurb           w9,  [x3, #-1]             // left sample for the first row
+        ldurb           w12, [x3, #-2]             // left sample for the second row
+        ldurb           w15, [x3, #-3]             // left sample for the third row
+        sub             w11, w5,  w9
+        sub             w13, w5,  w12
+        sub             w6,  w5,  w15
+        madd            w11, w11, w8,  w10
+        madd            w13, w13, w8,  w10
+        madd            w6,  w6,  w8,  w10
+        lsl             x7,  x1,  #1
+        add             w9,  w9,  w11, lsr #8
+        add             w12, w12, w13, lsr #8
+        add             w15, w15, w6,  lsr #8
+        strb            w9,  [x0]
+        strb            w12, [x0, x1]
+        strb            w15, [x0, x7]
+        ret
+
+L(ipred_dc_ibp_left_2):
+        // The vector left paths use (left*(256-weight) + dc*weight + 128) >> 8.
+        // Unlike the top pass, weights vary by column, not by row.
+        // In the 2/4/8-column paths, v2 = dc * weight + 128 and v3 = weight - 256.
+        // Active weight bytes have bit 7 set: SXTL treats it as -128, not +128.
+        // Load adjacent left samples together; the highest address is the first row.
+        ldr             h1,  [x7]                  // column weights
+        movi            v2.8h,   #128
+        cmp             w14, #3
+        sxtl            v3.8h,   v1.8b             // (weight & 127) - 128 = weight - 256
+        umlal           v2.8h,   v0.8b,   v1.8b    // dc * column weight + 128
+        b.eq            2f                         // three rows; otherwise an even row count
+1:
+        ldr             h4,  [x3, #-2]!            // two samples, in reverse row order
+        subs            w14, w14, #2
+        uxtl            v4.8h,   v4.8b
+        mul             v5.8h,   v3.8h,   v4.h[1]  // (left * (weight - 256))
+        mul             v6.8h,   v3.8h,   v4.h[0]
+        subhn           v5.8b,   v2.8h,   v5.8h    // (dc * weight + 128) - (left * (weight - 256)) = left * (256 - weight) + dc * weight + 128
+        subhn           v6.8b,   v2.8h,   v6.8h
+        str             h5,  [x0]
+        str             h6,  [x0, x1]
+        add             x0,  x0,  x1, lsl #1
+        b.gt            1b                         // more rows in the left quarter
+        ret
+2:
+        ldur            s4,  [x3, #-3]             // three samples plus the unused byte at x3
+        lsl             x8,  x1,  #1
+        uxtl            v4.8h,   v4.8b
+        mul             v5.8h,   v3.8h,   v4.h[2]
+        mul             v6.8h,   v3.8h,   v4.h[1]
+        mul             v7.8h,   v3.8h,   v4.h[0]
+        subhn           v5.8b,   v2.8h,   v5.8h
+        subhn           v6.8b,   v2.8h,   v6.8h
+        subhn           v7.8b,   v2.8h,   v7.8h
+        str             h5,  [x0]
+        str             h6,  [x0, x1]
+        str             h7,  [x0, x8]
+        ret
+
+L(ipred_dc_ibp_left_4):
+        // Blend 4 columns per row, two rows at a time or three directly.
+        ldr             s1,  [x7]                  // column weights
+        movi            v2.8h,   #128
+        cmp             w14, #3
+        sxtl            v3.8h,   v1.8b
+        umlal           v2.8h,   v0.8b,   v1.8b
+        b.eq            2f                         // three rows: fully unrolled interpolation
+1:
+        ldr             h4,  [x3, #-2]!
+        subs            w14, w14, #2
+        uxtl            v4.8h,   v4.8b
+        mul             v5.8h,   v3.8h,   v4.h[1]  // (left * (weight - 256))
+        mul             v6.8h,   v3.8h,   v4.h[0]
+        subhn           v5.8b,   v2.8h,   v5.8h    // (dc * weight + 128) - (left * (weight - 256)) = left * (256 - weight) + dc * weight + 128
+        subhn           v6.8b,   v2.8h,   v6.8h
+        str             s5,  [x0]
+        str             s6,  [x0, x1]
+        add             x0,  x0,  x1, lsl #1
+        b.gt            1b                         // more rows in the left quarter
+        ret
+2:
+        ldur            s4,  [x3, #-3]
+        lsl             x8,  x1,  #1
+        uxtl            v4.8h,   v4.8b
+        mul             v5.8h,   v3.8h,   v4.h[2]
+        mul             v6.8h,   v3.8h,   v4.h[1]
+        mul             v7.8h,   v3.8h,   v4.h[0]
+        subhn           v5.8b,   v2.8h,   v5.8h
+        subhn           v6.8b,   v2.8h,   v6.8h
+        subhn           v7.8b,   v2.8h,   v7.8h
+        str             s5,  [x0]
+        str             s6,  [x0, x1]
+        str             s7,  [x0, x8]
+        ret
+
+L(ipred_dc_ibp_left_8):
+        // Blend 8 columns per row, two rows at a time or three directly.
+        ldr             d1,  [x7]                  // column weights
+        movi            v2.8h,   #128
+        cmp             w14, #3
+        sxtl            v3.8h,   v1.8b
+        umlal           v2.8h,   v0.8b,   v1.8b
+        b.eq            2f                         // three rows: fully unrolled interpolation
+1:
+        ldr             h4,  [x3, #-2]!
+        subs            w14, w14, #2
+        uxtl            v4.8h,   v4.8b
+        mul             v5.8h,   v3.8h,   v4.h[1]
+        mul             v6.8h,   v3.8h,   v4.h[0]
+        subhn           v5.8b,   v2.8h,   v5.8h
+        subhn           v6.8b,   v2.8h,   v6.8h
+        str             d5,  [x0]
+        str             d6,  [x0, x1]
+        add             x0,  x0,  x1, lsl #1
+        b.gt            1b                         // more rows in the left quarter
+        ret
+2:
+        ldur            s4,  [x3, #-3]
+        lsl             x8,  x1,  #1
+        uxtl            v4.8h,   v4.8b
+        mul             v5.8h,   v3.8h,   v4.h[2]
+        mul             v6.8h,   v3.8h,   v4.h[1]
+        mul             v7.8h,   v3.8h,   v4.h[0]
+        subhn           v5.8b,   v2.8h,   v5.8h
+        subhn           v6.8b,   v2.8h,   v6.8h
+        subhn           v7.8b,   v2.8h,   v7.8h
+        str             d5,  [x0]
+        str             d6,  [x0, x1]
+        str             d7,  [x0, x8]
+        ret
+
+L(ipred_dc_ibp_left_16):
+        // Blend 16 columns using two independent eight-pixel halves.
+        // Active weights are >= 128, so sign-extending gives weight - 256.
+        // v2/v3 = dc * weight + 128; v17/v18 = weight - 256.
+        // b4 supplies the row's left sample for both by-lane multiplies.
+        ldr             q1,  [x7]                  // weights for all 16 left columns
+        movi            v2.8h,   #128
+        movi            v3.8h,   #128
+        umlal           v2.8h,   v0.8b,   v1.8b    // dc * column weight + 128
+        umlal2          v3.8h,   v0.16b,  v1.16b   // same for columns 8..15
+        sxtl            v17.8h,  v1.8b             // weight - 256 for columns 0..7
+        sxtl2           v18.8h,  v1.16b            // weight - 256 for columns 8..15
+1:
+        ldr             b4,  [x3, #-1]!            // v4.h[0] = zero-extended left sample
+        subs            w14, w14, #1
+        mul             v5.8h,   v17.8h,  v4.h[0]
+        mul             v6.8h,   v18.8h,  v4.h[0]
+        subhn           v5.8b,   v2.8h,   v5.8h
+        subhn           v6.8b,   v3.8h,   v6.8h
+        st1             {v5.8b, v6.8b},  [x0],  x1
+        b.gt            1b                         // more rows in the left quarter
         ret
 endfunc
 
