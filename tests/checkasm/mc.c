@@ -28,6 +28,7 @@
 #include "tests/checkasm/internal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "src/levels.h"
 #include "src/mc.h"
@@ -688,6 +689,24 @@ static void random_offset_for_edge(int *const x, int *const y,
     set_off(TOP, BOTTOM, y, h);
 }
 
+// mirror iclip(left, 0, w - 1) / iclip(left + size, 1, w) in recon_tmpl.c
+static void clip_window_to_picture(int *const pos, int *const size) {
+    const int n = *size;
+    int lo = 0, hi = n;
+    switch (rnd() & 3) {
+    case 0: // the picture starts at lo
+        lo = 1 + rnd() % (n + 1);
+        hi = imax(n, lo + 1);
+        break;
+    case 1: // the picture ends at hi
+        hi = n - 1 - rnd() % (n + 1);
+        lo = imin(0, hi - 1);
+        break;
+    }
+    *size = hi - lo;
+    *pos -= lo;
+}
+
 static void check_emuedge(Dav2dMCDSPContext *const c) {
     ALIGN_STK_64(pixel, c_dst, (64 + 7) * 128,);
     ALIGN_STK_64(pixel, a_dst, (64 + 7) * 128,);
@@ -701,9 +720,11 @@ static void check_emuedge(Dav2dMCDSPContext *const c) {
                  pixel *dst, ptrdiff_t dst_stride,
                  const pixel *src, ptrdiff_t src_stride);
 
-    int x, y, iw, ih;
-    for (int w = 2; w <= 64; w <<= 1)
-        if (check_func(c->emu_edge, "emu_edge_w%d_%dbpc", w, BITDEPTH)) {
+    for (int w = 2; w <= 64; w <<= 1) {
+        // test designed for motion compensation from source pixels where
+        // the motion vector points slightly out of frame boundaries
+        if (check_func(c->emu_edge, "emu_edge_w%d_edge_%dbpc", w, BITDEPTH)) {
+            int x, y, iw, ih;
             for (int h = 2; h <= 64; h <<= 1) {
                 // we skip 0xf, since it implies that we don't need emu_edge
                 for (enum EdgeFlags edge = 0; edge < 0xf; edge++) {
@@ -711,7 +732,9 @@ static void check_emuedge(Dav2dMCDSPContext *const c) {
                     const int bh = h + (rnd() & (imin(h, 8) - 1));
                     if ((bw == 2 && !(edge & (HAVE_LEFT | HAVE_RIGHT))) ||
                         (bh == 2 && !(edge & (HAVE_TOP | HAVE_BOTTOM))))
+                    {
                         continue;
+                    }
                     random_offset_for_edge(&x, &y, bw, bh, &iw, &ih, edge);
                     call_ref(bw, bh, iw, ih, x, y,
                              c_dst, 128 * sizeof(pixel), src, 96 * sizeof(pixel));
@@ -723,11 +746,55 @@ static void check_emuedge(Dav2dMCDSPContext *const c) {
                 }
             }
             for (enum EdgeFlags edge = 1; edge < 0xf; edge <<= 1) {
-                random_offset_for_edge(&x, &y, w + 7, w + 7, &iw, &ih, edge);
-                bench_new(w + 7, w + 7, iw, ih, x, y,
+                const int e = w <= 4 ? 3 : 7;
+                random_offset_for_edge(&x, &y, w + e, w + e, &iw, &ih, 0xf - edge);
+                bench_new(w + e, w + e, iw, ih, x, y,
                           a_dst, 128 * sizeof(pixel), src, 96 * sizeof(pixel));
             }
         }
+        if (w == 4 || w == 8) {
+            // test designed for motion compensation from source pixels where
+            // the refinement motion vector slightly exceeds the SMVR refinement
+            // window, which may still also be clipped at frame boundaries.
+            if (check_func(c->emu_edge, "emu_edge_w%d_window_%dbpc", w, BITDEPTH)) {
+                const int e = w <= 4 ? 3 : 7;
+                const uint8_t /*enum EdgeFlags*/ missing_edges[] = {
+                    HAVE_LEFT, HAVE_RIGHT, HAVE_TOP, HAVE_BOTTOM,
+                    HAVE_LEFT | HAVE_TOP, HAVE_LEFT | HAVE_BOTTOM,
+                    HAVE_RIGHT | HAVE_TOP, HAVE_RIGHT | HAVE_BOTTOM, 0
+                };
+                const int r = (e >> 1);
+                for (int edge_idx = 0; missing_edges[edge_idx]; edge_idx++) {
+                    const enum EdgeFlags edge = 0xf - missing_edges[edge_idx];
+                    const int ew = rnd() & 8, eh = rnd() & 8;
+                    const int iw = w + e + ew, ih = w + e + eh;
+                    const int x = !(edge & HAVE_RIGHT) ? +(1 + ew + (rnd() % r)) :
+                                  !(edge & HAVE_LEFT) ? -(1 + (rnd() % r)) : 0;
+                    const int y = !(edge & HAVE_BOTTOM) ? +(1 + eh + (rnd() % r)) :
+                                  !(edge & HAVE_TOP) ? -(1 + (rnd() % r)) : 0;
+                    const pixel *const src_ptr = src + 32 + 32 * 96;
+                    const int bw = w + (!!x || (rnd() & 1)) * e;
+                    const int bh = w + (!!y || (rnd() & 1)) * e;
+                    int tx = x, ty = y, tiw = iw, tih = ih;
+                    clip_window_to_picture(&tx, &tiw);
+                    clip_window_to_picture(&ty, &tih);
+                    call_ref(bw, bh, tiw, tih, tx, ty,
+                             c_dst, 128 * sizeof(pixel),
+                             src_ptr, 96 * sizeof(pixel));
+                    call_new(bw, bh, tiw, tih, tx, ty,
+                             a_dst, 128 * sizeof(pixel),
+                             src_ptr, 96 * sizeof(pixel));
+                    checkasm_check_pixel(c_dst, 128 * sizeof(pixel),
+                                         a_dst, 128 * sizeof(pixel),
+                                         bw, bh, "dst");
+                    // bench the common case: an SMVR window, not at picture edge
+                    bench_new(w + e, w + e, iw, ih, x, y,
+                              a_dst, 128 * sizeof(pixel),
+                              src_ptr, 96 * sizeof(pixel));
+                }
+            }
+        }
+    }
     report("emu_edge");
 }
 
