@@ -865,33 +865,33 @@ INIT_YMM avx2
     RET
 %endmacro
 
-%if 0
-INIT_YMM avx2
-cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, w, scaling, \
-                                     grain_lut, h, sby, see, overlap
-%define base r9-pd_m65536
-    lea              r9, [pd_m65536]
-    mov             r6d, [fg_dataq+FGData.scaling_shift]
-    mov             r7d, [fg_dataq+FGData.clip_to_restricted_range]
-    mov            sbyd, sbym
-    mov        overlapd, [fg_dataq+FGData.overlap_flag]
-    vpbroadcastd     m8, [base+pd_m65536]
-    vpbroadcastw     m9, [base+mul_bits+r6*2-14]
-    vpbroadcastd    m10, [base+fg_min+r7*4]
-    vpbroadcastd    m11, [base+fg_max+r7*8]
-    vpbroadcastd    m12, [base+pw_1024]
+; the body of fgy_32x32xn for one block size, after the common part of the
+; prologue; 16x16 blocks are processed in pairs of horizontally adjacent
+; blocks, one per 128-bit lane
+%macro FGY_FN 1 ; block size
+    DEFINE_ARGS dst, src, stride, fg_data, w, scaling, grain_lut, h, sby, see, overlap
+%if %1 == 32
+    add            sbyd, sbyd               ; row in units of 16 lines
     movq           xm13, [base+pb_27_17_17_27]
+%else
+    PUSH            r13
+    PUSH            r14
+    ; the first block of a row has no left neighbour
+    vpbroadcastq    m13, [base+pb_27_17_17_27]
+    vpbroadcastd    xm6, [base+pb_27_17_17_27+4]
+    vpblendd        m13, m6, 0x0f
+%endif
     test           sbyd, sbyd
     setnz           r7b
     pxor             m7, m7
     test            r7b, overlapb
-    jnz .vertical_overlap
+    jnz %%vertical_overlap
 
     imul           seed, sbyd, (173 << 24) | 37
     add            seed, (105 << 24) | 178
     rorx           seed, seed, 24
     movzx          seed, seew
-    xor            seed, [fg_dataq+FGData.seed]
+    xor            seed, r12d
 
     DEFINE_ARGS dst, src, stride, src_bak, w, scaling, grain_lut, \
                 offx, offy, see, overlap
@@ -899,26 +899,27 @@ cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, w, scaling, \
     lea        src_bakq, [srcq+wq]
     neg              wq
     sub            dstq, srcq
+%if %1 == 16
+    xor            r13d, r13d
+    test       overlapd, overlapd
+    jnz %%loop_x_h_overlap
+%endif
 
-.loop_x:
-    rorx             r6, seeq, 1
-    or             seed, 0xEFF4
-    test           seeb, seeh
-    lea            seed, [r6+0x8000]
-    cmovp          seed, r6d                ; updated seed
-
-    rorx          offyd, seed, 8
-    rorx          offxq, seeq, 12
-    and           offyd, 0xf
-    imul          offyd, 164
-    lea           offyd, [offyq+offxq*2+747] ; offy*stride+offx
+%%loop_x:
+    call %%rand_offxy
+%if %1 == 16
+    mov            r14d, offyd
+    call %%rand_offxy
+    mov            r13d, offyd              ; offxy of the right block
+    mov           offyd, r14d
+%endif
 
     DEFINE_ARGS dst, src, stride, src_bak, w, scaling, grain_lut, \
                 h, offxy, see, overlap
 
-    mov              hd, hm
-    mov      grain_lutq, grain_lutmp
-.loop_y:
+    mov              hd, r8m
+    mov      grain_lutq, r7mp
+%%loop_y:
     ; src
     mova             m2, [srcq]
     punpcklbw        m0, m2, m7
@@ -941,7 +942,12 @@ cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, w, scaling, \
     pblendw          m3, m5, 0xaa
 
     ; grain = grain_lut[offy+y][offx+x]
+%if %1 == 32
     movu             m5, [grain_lutq+offxyq]
+%else
+    movu            xm5, [grain_lutq+offxyq]
+    vinserti128      m5, [grain_lutq+r13], 1
+%endif
     punpcklbw        m4, m5, m7
     punpckhbw        m5, m7
 
@@ -962,42 +968,46 @@ cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, w, scaling, \
     add            srcq, strideq
     add      grain_lutq, 82
     dec              hd
-    jg .loop_y
+    jg %%loop_y
 
     add              wq, 32
-    jge .end
+    jge %%end
     lea            srcq, [src_bakq+wq]
+%if %1 == 32
     test       overlapd, overlapd
-    jz .loop_x
+    jz %%loop_x
 
-    ; r8m = sbym
-    cmp       dword r8m, 0
-    jne .loop_x_hv_overlap
+    ; r9m = sbym
+    cmp       dword r9m, 0
+    jne %%loop_x_hv_overlap
+%else
+    jmp %%loop_x
+%endif
 
     ; horizontal overlap (without vertical overlap)
-.loop_x_h_overlap:
-    rorx             r6, seeq, 1
-    or             seed, 0xEFF4
-    test           seeb, seeh
-    lea            seed, [r6+0x8000]
-    cmovp          seed, r6d                ; updated seed
-
+%%loop_x_h_overlap:
     DEFINE_ARGS dst, src, stride, src_bak, w, scaling, grain_lut, \
                 offx, offy, see, left_offxy
 
+%if %1 == 32
     lea     left_offxyd, [offyq+32]         ; previous column's offy*stride+offx
-    rorx          offyd, seed, 8
-    rorx          offxq, seeq, 12
-    and           offyd, 0xf
-    imul          offyd, 164
-    lea           offyd, [offyq+offxq*2+747] ; offy*stride+offx
+%else
+    lea     left_offxyd, [r13+16]
+%endif
+    call %%rand_offxy
+%if %1 == 16
+    mov            r14d, offyd
+    call %%rand_offxy
+    mov            r13d, offyd              ; offxy of the right block
+    mov           offyd, r14d
+%endif
 
     DEFINE_ARGS dst, src, stride, src_bak, w, scaling, grain_lut, \
                 h, offxy, see, left_offxy
 
-    mov      grain_lutq, grain_lutmp
-    mov              hd, hm
-.loop_y_h_overlap:
+    mov      grain_lutq, r7mp
+    mov              hd, r8m
+%%loop_y_h_overlap:
     ; src
     mova             m2, [srcq]
     punpcklbw        m0, m2, m7
@@ -1020,6 +1030,7 @@ cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, w, scaling, \
     pblendw          m3, m5, 0xaa
 
     ; grain = grain_lut[offy+y][offx+x]
+%if %1 == 32
     movu             m5, [grain_lutq+offxyq]
     movd            xm4, [grain_lutq+left_offxyq]
     punpcklbw       xm4, xm5
@@ -1027,6 +1038,17 @@ cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, w, scaling, \
     pmulhrsw        xm4, xm12
     packsswb        xm4, xm4
     vpblendd         m4, m5, 0xfe
+%else
+    movu            xm5, [grain_lutq+offxyq]
+    vinserti128      m5, [grain_lutq+r13], 1
+    movd            xm4, [grain_lutq+left_offxyq]
+    vinserti128      m4, [grain_lutq+offxyq+16], 1
+    punpcklbw        m4, m5
+    pmaddubsw        m4, m13, m4
+    pmulhrsw         m4, m12
+    packsswb         m4, m4
+    vpblendd         m4, m5, 0xee
+%endif
     punpckhbw        m5, m7
     punpcklbw        m4, m7
 
@@ -1047,27 +1069,35 @@ cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, w, scaling, \
     add            srcq, strideq
     add      grain_lutq, 82
     dec              hd
-    jg .loop_y_h_overlap
+    jg %%loop_y_h_overlap
 
+%if %1 == 16
+    vpbroadcastq    m13, [pb_27_17_17_27]
+%endif
     add              wq, 32
-    jge .end
+    jge %%end
     lea            srcq, [src_bakq+wq]
 
-    ; r8m = sbym
-    cmp       dword r8m, 0
-    jne .loop_x_hv_overlap
-    jmp .loop_x_h_overlap
+    ; r9m = sbym
+    cmp       dword r9m, 0
+    jne %%loop_x_hv_overlap
+    jmp %%loop_x_h_overlap
 
-.vertical_overlap:
+%%vertical_overlap:
     DEFINE_ARGS dst, src, stride, fg_data, w, scaling, grain_lut, \
                 unused, sby, see, overlap
 
     movzx          sbyd, sbyb
-    imul           seed, [fg_dataq+FGData.seed], 0x00010001
+    imul           seed, r12d, 0x00010001
     imul            r7d, sbyd, 173 * 0x00010001
     imul           sbyd, 37 * 0x01000100
+%if %1 == 32
+    add             r7d, (105 << 16) | 15
+    add            sbyd, (178 << 24) | (104 << 8)
+%else
     add             r7d, (105 << 16) | 188
     add            sbyd, (178 << 24) | (141 << 8)
+%endif
     and             r7d, 0x00ff00ff
     and            sbyd, 0xff00ff00
     xor            seed, r7d
@@ -1080,38 +1110,24 @@ cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, w, scaling, \
     neg              wq
     sub            dstq, srcq
 
-.loop_x_v_overlap:
+%if %1 == 16
+    xor            r13d, r13d
+    xor            r14d, r14d
+    jmp %%loop_x_hv_overlap
+%else
+%%loop_x_v_overlap:
     vpbroadcastd    m14, [pb_27_17]
 
-    ; we assume from the block above that bits 8-15 of r7d are zero'ed
-    mov             r6d, seed
-    or             seed, 0xeff4eff4
-    test           seeb, seeh
-    setp            r7b                     ; parity of top_seed
-    shr            seed, 16
-    shl             r7d, 16
-    test           seeb, seeh
-    setp            r7b                     ; parity of cur_seed
-    or              r6d, 0x00010001
-    xor             r7d, r6d
-    rorx           seed, r7d, 1             ; updated (cur_seed << 16) | top_seed
-
-    rorx          offyd, seed, 8
-    rorx          offxd, seed, 12
-    and           offyd, 0xf000f
-    and           offxd, 0xf000f
-    imul          offyd, 164
-    ; offxy=offy*stride+offx, (cur_offxy << 16) | top_offxy
-    lea           offyd, [offyq+offxq*2+0x10001*747+32*82]
+    call %%rand_offxy2
 
     DEFINE_ARGS dst, src, stride, src_bak, w, scaling, grain_lut, \
                 h, offxy, see, overlap, top_offxy
 
-    mov      grain_lutq, grain_lutmp
-    mov              hd, hm
+    mov      grain_lutq, r7mp
+    mov              hd, r8m
     movzx    top_offxyd, offxyw
     shr          offxyd, 16
-.loop_y_v_overlap:
+%%loop_y_v_overlap:
     ; src
     mova             m2, [srcq]
     punpcklbw        m0, m2, m7
@@ -1163,58 +1179,54 @@ cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, w, scaling, \
     add            srcq, strideq
     add      grain_lutq, 82
     dec              hb
-    jz .end_y_v_overlap
+    jz %%end_y_v_overlap
     vpbroadcastd    m14, [pb_17_27] ; swap weights for second v-overlap line
     ; 2 lines get vertical overlap, then fall back to non-overlap code for
-    ; remaining (up to) 30 lines
+    ; remaining lines
     add              hd, 0x80000000
-    jnc .loop_y_v_overlap
-    jmp .loop_y
-.end_y_v_overlap:
+    jnc %%loop_y_v_overlap
+    jmp %%loop_y
+%%end_y_v_overlap:
     add              wq, 32
-    jge .end
+    jge %%end
     lea            srcq, [src_bakq+wq]
+
+%endif
 
     ; since fg_dataq.overlap is guaranteed to be set, we never jump
     ; back to .loop_x_v_overlap, and instead always fall-through to
     ; h+v overlap
-.loop_x_hv_overlap:
+%%loop_x_hv_overlap:
     vpbroadcastd    m14, [pb_27_17]
-
-    ; we assume from the block above that bits 8-15 of r7d are zero'ed
-    mov             r6d, seed
-    or             seed, 0xeff4eff4
-    test           seeb, seeh
-    setp            r7b                     ; parity of top_seed
-    shr            seed, 16
-    shl             r7d, 16
-    test           seeb, seeh
-    setp            r7b                     ; parity of cur_seed
-    or              r6d, 0x00010001
-    xor             r7d, r6d
-    rorx           seed, r7d, 1             ; updated (cur_seed << 16) | top_seed
 
     DEFINE_ARGS dst, src, stride, src_bak, w, scaling, grain_lut, \
                 offx, offy, see, left_offxy, top_offxy, topleft_offxy
 
+%if %1 == 32
     lea  topleft_offxyd, [top_offxyq+32]
     lea     left_offxyd, [offyq+32]
-    rorx          offyd, seed, 8
-    rorx          offxd, seed, 12
-    and           offyd, 0xf000f
-    and           offxd, 0xf000f
-    imul          offyd, 164
-    ; offxy=offy*stride+offx, (cur_offxy << 16) | top_offxy
-    lea           offyd, [offyq+offxq*2+0x10001*747+32*82]
+%else
+    lea  topleft_offxyd, [r14+16]
+    lea     left_offxyd, [r13+16]
+%endif
+    call %%rand_offxy2
+%if %1 == 16
+    mov            r11d, offyd
+    call %%rand_offxy2
+    movzx          r14d, offyw              ; top_offxy of the right block
+    shr           offyd, 16
+    mov            r13d, offyd              ; offxy of the right block
+    mov           offyd, r11d
+%endif
 
     DEFINE_ARGS dst, src, stride, src_bak, w, scaling, grain_lut, \
                 h, offxy, see, left_offxy, top_offxy, topleft_offxy
 
-    mov      grain_lutq, grain_lutmp
-    mov              hd, hm
+    mov      grain_lutq, r7mp
+    mov              hd, r8m
     movzx    top_offxyd, offxyw
     shr          offxyd, 16
-.loop_y_hv_overlap:
+%%loop_y_hv_overlap:
     ; src
     mova             m2, [srcq]
     punpcklbw        m0, m2, m7
@@ -1237,6 +1249,7 @@ cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, w, scaling, \
     pblendw          m3, m5, 0xaa
 
     ; grain = grain_lut[offy+y][offx+x]
+%if %1 == 32
     movu             m6, [grain_lutq+offxyq]
     movd            xm7, [grain_lutq+left_offxyq]
     movu             m4, [grain_lutq+top_offxyq]
@@ -1252,6 +1265,27 @@ cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, w, scaling, \
     packsswb        xm5, xm5
     vpblendd         m7, m6, 0xfe
     vpblendd         m5, m4, 0xfe
+%else
+    movu            xm6, [grain_lutq+offxyq]
+    vinserti128      m6, [grain_lutq+r13], 1
+    movd            xm7, [grain_lutq+left_offxyq]
+    vinserti128      m7, [grain_lutq+offxyq+16], 1
+    movu            xm4, [grain_lutq+top_offxyq]
+    vinserti128      m4, [grain_lutq+r14], 1
+    movd            xm5, [grain_lutq+topleft_offxyq]
+    vinserti128      m5, [grain_lutq+top_offxyq+16], 1
+    ; do h interpolation first (so top | top/left -> top, left | cur -> cur)
+    punpcklbw        m7, m6
+    punpcklbw        m5, m4
+    pmaddubsw        m7, m13, m7
+    pmaddubsw        m5, m13, m5
+    pmulhrsw         m7, m12
+    pmulhrsw         m5, m12
+    packsswb         m7, m7
+    packsswb         m5, m5
+    vpblendd         m7, m6, 0xee
+    vpblendd         m5, m4, 0xee
+%endif
     ; followed by v interpolation (top | cur -> cur)
     punpckhbw        m4, m6
     punpcklbw        m5, m7
@@ -1281,20 +1315,134 @@ cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, w, scaling, \
     add            srcq, strideq
     add      grain_lutq, 82
     dec              hb
-    jz .end_y_hv_overlap
+    jz %%end_y_hv_overlap
     vpbroadcastd    m14, [pb_17_27] ; swap weights for second v-overlap line
     ; 2 lines get vertical overlap, then fall back to non-overlap code for
-    ; remaining (up to) 30 lines
+    ; remaining lines
     add              hd, 0x80000000
-    jnc .loop_y_hv_overlap
-    jmp .loop_y_h_overlap
-.end_y_hv_overlap:
+    jnc %%loop_y_hv_overlap
+    jmp %%loop_y_h_overlap
+%%end_y_hv_overlap:
+%if %1 == 16
+    vpbroadcastq    m13, [pb_27_17_17_27]
+%endif
     add              wq, 32
     lea            srcq, [src_bakq+wq]
-    jl .loop_x_hv_overlap
-.end:
+    jl %%loop_x_hv_overlap
+%%end:
+%if %1 == 16
+    POP             r14
+    POP             r13
+%endif
     RET
 
+    DEFINE_ARGS dst, src, stride, src_bak, w, scaling, grain_lut, \
+                offx, offy, see
+
+; advance the seed 8 times at once, offy/offx are (3 - block_size) *
+; (seed >> 7) >> 6 after the 1st/5th time, i.e. bits 5-8/9-12 (or 0-8/4-12
+; for 16x16 blocks) of the updated seed, and offy = offy*stride+offx
+%%rand_offxy:
+    rorx            r6d, seed, 1
+    rorx          offyd, seed, 3
+    xor             r6d, seed
+    xor             r6d, offyd
+    rorx          offyd, seed, 12
+    xor             r6d, offyd
+    mov           offyd, r6d
+    shl           offyd, 4
+    xor             r6d, offyd              ; next 8 bits
+    shr            seed, 8
+    mov            seeh, r6b                ; updated seed
+%if %1 == 32
+    rorx          offyd, seed, 5
+    rorx          offxd, seed, 9
+    and           offyd, 0xf
+    and           offxd, 0xf
+%else
+    rorx          offxd, seed, 4
+    mov           offyd, seed
+    and           offxd, 0x1ff
+    and           offyd, 0x1ff
+    lea           offyd, [offyq*3]
+    lea           offxd, [offxq*3]
+    shr           offyd, 6
+    shr           offxd, 6
+%endif
+    imul          offyd, 164
+    lea           offyd, [offyq+offxq*2+747] ; offy*stride+offx
+    ret
+
+; like .rand_offxy, for (cur_seed << 16) | top_seed
+%%rand_offxy2:
+    movzx           r6d, seew
+    shr            seed, 16
+    shl            seeq, 32
+    or             seeq, r6                 ; (cur_seed << 32) | top_seed
+    rorx             r6, seeq, 1
+    rorx             r7, seeq, 3
+    xor              r6, seeq
+    xor              r6, r7
+    rorx             r7, seeq, 12
+    xor              r6, r7
+    mov              r7, 0xff000000ff
+    and              r6, r7
+    rorx             r7, r6, 60
+    xor              r6, r7                 ; next 8 bits of both seeds
+    shl              r6, 16
+    or               r6, seeq
+    shr              r6, 8
+    rorx           seeq, r6, 16
+    mov            seew, r6w                ; updated (cur_seed << 16) | top_seed
+%if %1 == 32
+    rorx          offyd, seed, 5
+    rorx          offxd, seed, 9
+    and           offyd, 0xf000f
+    and           offxd, 0xf000f
+%else
+    rorx          offxd, seed, 4
+    mov           offyd, seed
+    and           offxd, 0x1ff01ff
+    and           offyd, 0x1ff01ff
+    lea           offyd, [offyq*3]
+    lea           offxd, [offxq*3]
+    shr           offyd, 6
+    shr           offxd, 6
+    and           offyd, 0x3f003f
+    and           offxd, 0x3f003f
+%endif
+    imul          offyd, 164
+    ; offxy=offy*stride+offx, (cur_offxy << 16) | top_offxy
+    lea           offyd, [offyq+offxq*2+0x10001*747+%1*82]
+    ret
+%endmacro
+
+INIT_YMM avx2
+cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, seed, w, \
+                                     scaling, grain_lut, h, sby
+    mov            r12d, seedd
+    mov              r4, wq
+    mov              r5, scalingmp
+    DEFINE_ARGS dst, src, stride, fg_data, w, scaling, grain_lut, h, sby, see, overlap
+%define base r9-pd_m65536
+    lea              r9, [pd_m65536]
+    mov             r6d, [fg_dataq+FGData.scaling_shift]
+    mov             r7d, [fg_dataq+FGData.clip_to_restricted_range]
+    mov            sbyd, r9m
+    mov        overlapd, [fg_dataq+FGData.overlap_flag]
+    vpbroadcastd     m8, [base+pd_m65536]
+    vpbroadcastw     m9, [base+mul_bits+r6*2-14]
+    vpbroadcastd    m10, [base+fg_min+r7*4]
+    vpbroadcastd    m11, [base+fg_max+r7*8]
+    vpbroadcastd    m12, [base+pw_1024]
+    cmp  dword [fg_dataq+FGData.block_size], 0
+    je .16x16xn
+    FGY_FN 32
+.16x16xn:
+    FGY_FN 16
+    DEFINE_ARGS ; undefine 'see' to not conflict with next functions' 'seed'
+
+%if 0
 %macro FGUV_FN 3 ; name, ss_hor, ss_ver
 cglobal fguv_32x32xn_i%1_8bpc, 6, 15, 16, dst, src, stride, fg_data, w, scaling, \
                                           grain_lut, h, sby, luma, overlap, uv_pl, is_id

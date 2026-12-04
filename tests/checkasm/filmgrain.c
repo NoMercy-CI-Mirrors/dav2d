@@ -233,7 +233,7 @@ static void check_fgy_sbrow(const Dav2dFilmGrainDSPContext *const dsp) {
                              row_num HIGHBD_TAIL_SUFFIX);
 
                     checkasm_check_pixel_padded_align(c_dst, stride, a_dst, stride,
-                                                      w, h, "dst", bs, 2);
+                                                      w, h, "dst", 32, 2);
                 }
             }
             fg_data[0].overlap_flag = 1;
