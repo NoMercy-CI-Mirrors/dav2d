@@ -6138,7 +6138,7 @@ cglobal put_bilin_clamp_8bpc, 4, 7, 6, dst, ds, src, ss, w, h, mxy
     vinserti128         m12, [srcq+ss3q +8*1], 1 ; the bottom row is doubled
     jmp .hv_w24_loop_b
 
-cglobal emu_edge_8bpc, 10, 13, 1, bw, bh, iw, ih, x, y, dst, dstride, src, sstride, \
+cglobal emu_edge_8bpc, 10, 13, 2, bw, bh, iw, ih, x, y, dst, dstride, src, sstride, \
                              bottomext, rightext
     ; we assume that the buffer (stride) is larger than width, so we can
     ; safely overwrite by a few bytes
@@ -6201,6 +6201,8 @@ cglobal emu_edge_8bpc, 10, 13, 1, bw, bh, iw, ih, x, y, dst, dstride, src, sstri
     ; center_h = bh - top_ext - bottom_ext
     lea                  r3, [bottomextq+topextq]
     sub            centerhq, r3
+    cmp                 bwq, 16
+    jle .small
 
     ; blk += top_ext * PXSTRIDE(dst_stride)
     mov                  r2, topextq
@@ -6323,6 +6325,52 @@ cglobal emu_edge_8bpc, 10, 13, 1, bw, bh, iw, ih, x, y, dst, dstride, src, sstri
     jl .top_x_loop
 
 .end:
+    RET
+
+.small:
+    ; blocks of at most 16 pixels wide: each row is a single 16-pixel load
+    ; (which may read past the right edge, like the body loop above),
+    ; shuffled with idx = iclip(i - left_ext, 0, center_w - 1)
+    ;                   = max(min(i, bw - right_ext - 1) - left_ext, 0)
+    sub                 r2d, rightextd     ; r2 = bw - 1 from the clamps above
+    movd                xm0, r2d
+    movd                xm1, leftextd
+    vpbroadcastb        xm0, xm0
+    vpbroadcastb        xm1, xm1
+    pminub              xm0, [bilin_clamp_copy+16] ; 0, 1, 2, ..., 15
+    psubusb             xm0, xm1
+
+    ; first visible row, repeated for the top edge extension
+    movu                xm1, [srcq]
+    pshufb              xm1, xm0
+.small_top_loop:
+    movu             [dstq], xm1
+    add                dstq, dstrideq
+    dec             topextq
+    jge .small_top_loop
+
+    ; other visible rows
+    dec            centerhq
+    jz .small_bottom
+.small_center_loop:
+    add                srcq, sstrideq
+    movu                xm1, [srcq]
+    pshufb              xm1, xm0
+    movu             [dstq], xm1
+    add                dstq, dstrideq
+    dec            centerhq
+    jg .small_center_loop
+
+.small_bottom:
+    ; last visible row, repeated for the bottom edge extension
+    test         bottomextq, bottomextq
+    jz .small_end
+.small_bottom_loop:
+    movu             [dstq], xm1
+    add                dstq, dstrideq
+    dec          bottomextq
+    jg .small_bottom_loop
+.small_end:
     RET
 
 %macro W_MASK 4-5 0 ; dst, mask, tmp_offset[1-2], 4:4:4
