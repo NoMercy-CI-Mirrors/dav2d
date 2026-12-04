@@ -353,6 +353,7 @@ struct Dav2dFrameContext {
         /* 0-1: (stride*sbh*4) << sbsz if n_tc > 1, else stride*4;
          * 2-3: stride*(n_tile_rows-1)*4 if n_tc==1, double that otherwise */
         int lr_buf_plane_sz[4];
+        int lr_buf_lines;
         int re_sz /* h */;
         const Dav2dGdfParams *gdf_params;
         const uint8_t *ns_subclass_lut;

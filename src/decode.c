@@ -5139,7 +5139,8 @@ int dav2d_decode_frame_init(Dav2dFrameContext *const f) {
     if (y_stride * num_lines != f->lf.lr_buf_plane_sz[0] ||
         uv_stride * num_lines * 2 != f->lf.lr_buf_plane_sz[1] ||
         y_stride * 6 * n_tile_rows_m1 != f->lf.lr_buf_plane_sz[2] ||
-        uv_stride * 4 * n_tile_rows_m1 != f->lf.lr_buf_plane_sz[3])
+        uv_stride * 4 * n_tile_rows_m1 != f->lf.lr_buf_plane_sz[3] ||
+        num_lines != f->lf.lr_buf_lines)
     {
         dav2d_free_aligned(f->lf.lr_line_buf);
         // lr simd may overread the input, so slightly over-allocate the db buffer
@@ -5185,6 +5186,7 @@ int dav2d_decode_frame_init(Dav2dFrameContext *const f) {
         f->lf.lr_buf_plane_sz[1] = (int) uv_stride * num_lines * 2;
         f->lf.lr_buf_plane_sz[2] = (int) y_stride * n_tile_rows_m1 * 6;
         f->lf.lr_buf_plane_sz[3] = (int) uv_stride * n_tile_rows_m1 * 4;
+        f->lf.lr_buf_lines = num_lines;
     }
 
     // update allocation for loopfilter masks
