@@ -54,6 +54,9 @@ bdct_lb_q: times 8 db 0
            times 8 db 4
            times 8 db 8
            times 8 db 12
+emu_edge_px:  db  0,  0,  1,  1,  2,  2,  3,  3,  4,  4,  5,  5,  6,  6,  7,  7
+              db  8,  8,  9,  9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15
+emu_edge_lsb: times 16 db 0, 1
 
 pq_16:            dq 16
 prep_mul:         dw 16, 16, 4, 4
@@ -6512,7 +6515,50 @@ cglobal put_bilin_clamp_16bpc, 4, 7, 6, dst, ds, src, ss, w, h, mxy
     jz .hv_w24_loop
     RET
 
-cglobal emu_edge_16bpc, 10, 13, 1, bw, bh, iw, ih, x, y, dst, dstride, src, sstride, \
+%macro EMU_EDGE_SMALL_LOAD 1 ; w
+    movu                xm1, [srcq]
+%if %1 == 16
+    vinserti128          m1, [srcq+r3*2], 1
+    pshufb               m1, m0
+%else
+    pshufb              xm1, xm0
+%endif
+%endmacro
+
+%macro EMU_EDGE_SMALL_ROWS 2 ; w, row register
+    ; first visible row, repeated for the top edge extension
+    EMU_EDGE_SMALL_LOAD  %1
+.small_w%1_top_loop:
+    movu             [dstq], %2
+    add                dstq, dstrideq
+    dec             topextq
+    jge .small_w%1_top_loop
+
+    ; other visible rows
+    dec            centerhq
+    jz .small_w%1_bottom
+.small_w%1_center_loop:
+    add                srcq, sstrideq
+    EMU_EDGE_SMALL_LOAD  %1
+    movu             [dstq], %2
+    add                dstq, dstrideq
+    dec            centerhq
+    jg .small_w%1_center_loop
+
+.small_w%1_bottom:
+    ; last visible row, repeated for the bottom edge extension
+    test         bottomextq, bottomextq
+    jz .small_w%1_end
+.small_w%1_bottom_loop:
+    movu             [dstq], %2
+    add                dstq, dstrideq
+    dec          bottomextq
+    jg .small_w%1_bottom_loop
+.small_w%1_end:
+    RET
+%endmacro
+
+cglobal emu_edge_16bpc, 10, 13, 2, bw, bh, iw, ih, x, y, dst, dstride, src, sstride, \
                                    bottomext, rightext
     ; we assume that the buffer (stride) is larger than width, so we can
     ; safely overwrite by a few bytes
@@ -6575,6 +6621,8 @@ cglobal emu_edge_16bpc, 10, 13, 1, bw, bh, iw, ih, x, y, dst, dstride, src, sstr
     ; center_h = bh - top_ext - bottom_ext
     lea                  r3, [bottomextq+topextq]
     sub            centerhq, r3
+    cmp                 bwq, 16
+    jle .small
 
     ; blk += top_ext * PXSTRIDE(dst_stride)
     mov                  r2, topextq
@@ -6698,6 +6746,46 @@ cglobal emu_edge_16bpc, 10, 13, 1, bw, bh, iw, ih, x, y, dst, dstride, src, sstr
 
 .end:
     RET
+
+.small:
+    ; blocks of at most 16 pixels wide: pixel i of each row is pixel
+    ; idx = iclip(i - left_ext, 0, center_w - 1)
+    ;     = max(min(i, bw - right_ext - 1) - left_ext, 0)
+    ; of a load from the first visible column (which may read past the
+    ; right edge, like the body loop above), i.e. bytes 2 * idx + 0/1
+    sub                 r2d, rightextd     ; r2 = bw - 1 from the clamps above
+    movd                xm0, r2d
+    movd                xm1, leftextd
+    cmp                 bwq, 8
+    jg .small_w16
+    vpbroadcastb        xm0, xm0
+    vpbroadcastb        xm1, xm1
+    pminub              xm0, [emu_edge_px]
+    psubusb             xm0, xm1
+    paddb               xm0, xm0
+    por                 xm0, [emu_edge_lsb]
+    EMU_EDGE_SMALL_ROWS   8, xm1
+
+.small_w16:
+    ; pshufb can't move pixels between lanes, so pixels 8-15 are loaded
+    ; into the upper lane starting from the source column of pixel 8,
+    ; s8 = max(min(8, bw - right_ext - 1) - left_ext, 0), and their
+    ; indices are relative to that
+    mov                 r3d, 8
+    cmp                 r2d, r3d
+    cmovs               r3d, r2d
+    sub                 r3d, leftextd
+    cmovs               r3d, r12d
+    vpbroadcastb         m0, xm0
+    vpbroadcastb         m1, xm1
+    pminub               m0, [emu_edge_px]
+    psubusb              m0, m1
+    pxor                 m1, m1
+    pshufb               m1, m0, m1        ; [0 | s8], since pixel 0 has idx 0
+    psubb                m0, m1
+    paddb                m0, m0
+    por                  m0, [emu_edge_lsb]
+    EMU_EDGE_SMALL_ROWS  16, m1
 
 cglobal morph_16bpc, 4, 6, 8, dst, stride, a, b, w, h, clip
     movd                xm0, ad
