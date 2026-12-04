@@ -59,6 +59,9 @@ static int check_width(const pixel *const s, const pixel *const t,
     unsigned second_derivs_buf[4];
     unsigned *second_deriv = &second_derivs_buf[2];
 
+    const int max_width_neg =
+      edge ? imin(is_chroma ? 2 : 6, target_width) : target_width;
+
     int pass = 1;
     *scale = 1.0;
 
@@ -92,8 +95,8 @@ static int check_width(const pixel *const s, const pixel *const t,
     TEST(second_deriv[-1] + second_deriv[0], q_thr * 3);
 
     const unsigned end_thr = (side_thr * 3) >> 4;
-    // if chroma && !edge
-    if (!(is_chroma && edge)) {
+    // if !(chroma && edge)
+    if (max_width_neg >= 3) {
         deriv_s = abs(s[-1] - s[-4] - 3 * (s[-1] - s[-2]));
         deriv_t = abs(t[-1] - t[-4] - 3 * (t[-1] - t[-2]));
 
@@ -113,8 +116,7 @@ static int check_width(const pixel *const s, const pixel *const t,
         TEST(transition, q_thr4);
         const int dist2 = imin(7, dist);
 
-        // if !(luma && edge && dist2 == 8)
-        if (!(!is_chroma && edge && dist2 == 8)) {
+        if (max_width_neg >= dist2) {
             deriv_s = abs(s[-1] - s[-dist2 - 1] - dist2 * (s[-1] - s[-2]));
             deriv_t = abs(t[-1] - t[-dist2 - 1] - dist2 * (t[-1] - t[-2]));
             TEST((deriv_s + deriv_t + 1) >> 1, end_thr4);

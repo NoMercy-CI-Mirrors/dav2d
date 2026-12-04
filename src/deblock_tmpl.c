@@ -89,7 +89,6 @@ static int filter_choice(const pixel *const s, const pixel *const t, const ptrdi
         if (transition > q_thr4) return prev_dist;
         const int dist2 = imin(7, dist);
 
-        // if !(luma && edge && dist2 == 8)
         if (max_width_neg >= dist2) {
             deriv_s = abs(s[-stride] - s[(-dist2 - 1) * stride] - dist2 * (s[-stride] - s[-2 * stride]));
             deriv_t = abs(t[-stride] - t[(-dist2 - 1) * stride] - dist2 * (t[-stride] - t[-2 * stride]));
