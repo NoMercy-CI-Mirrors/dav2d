@@ -3509,49 +3509,8 @@ cglobal prep_8tap_sharp_16bpc, 4, 9, 0, dst, ds, src, ss, w, h, mx, my
     jg .hv_w8_loop0
     RET
 
-%macro movifprep 2
- %if isprep
-    mov %1, %2
- %endif
-%endmacro
-
-%macro REMAP_REG 2
- %xdefine r%1  r%2
- %xdefine r%1q r%2q
- %xdefine r%1d r%2d
-%endmacro
-
-%macro MCT_8TAP_SCALED_REMAP_REGS_TO_PREV 0
- %if isprep
-  %xdefine r14_save r14
-  %assign %%i 14
-  %rep 14
-   %assign %%j %%i-1
-   REMAP_REG %%i, %%j
-   %assign %%i %%i-1
-  %endrep
- %endif
-%endmacro
-
-%macro MCT_8TAP_SCALED_REMAP_REGS_TO_DEFAULT 0
- %if isprep
-  %assign %%i 1
-  %rep 13
-   %assign %%j %%i+1
-   REMAP_REG %%i, %%j
-   %assign %%i %%i+1
-  %endrep
-  %xdefine r14 r14_save
-  %undef r14_save
- %endif
-%endmacro
-
-%macro MC_8TAP_SCALED_RET 0-1 1 ; leave_mapping_unchanged
-    MCT_8TAP_SCALED_REMAP_REGS_TO_DEFAULT
+%macro MC_8TAP_SCALED_RET 0-1 1
     RET
- %if %1
-    MCT_8TAP_SCALED_REMAP_REGS_TO_PREV
- %endif
 %endmacro
 
 %macro MC_8TAP_SCALED_H 8-9 0 ; dst, tmp[0-6], load_hrnd
@@ -3602,61 +3561,37 @@ cglobal prep_8tap_sharp_16bpc, 4, 9, 0, dst, ds, src, ss, w, h, mx, my
  %assign isput  1
  %assign isprep 0
 cglobal put_8tap_scaled_16bpc, 4, 14, 16, 0xe0, dst, ds, src, ss, w, h, mx, my, dx, dy, pxmax
- %xdefine base_reg r12
-    mov                 r7d, pxmaxm
 %else
  %assign isput  0
  %assign isprep 1
-cglobal prep_8tap_scaled_16bpc, 4, 14, 16, 0xe0, tmp, src, ss, w, h, mx, my, dx, dy, pxmax
-  %define tmp_stridem qword [rsp+0xd0]
- %xdefine base_reg r11
+cglobal prep_8tap_scaled_16bpc, 4, 14, 16, 0xe0, tmp, ds, src, ss, w, h, mx, my, dx, dy, pxmax
+    add                 dsq, dsq
 %endif
+ %xdefine base_reg r12
+    mov                 r7d, pxmaxm
     lea            base_reg, [%1_8tap_scaled_16bpc_avx2]
 %define base base_reg-%1_8tap_scaled_16bpc_avx2
     tzcnt                wd, wm
     vpbroadcastd         m8, dxm
-%if isprep && UNIX64
-    movd               xm10, mxd
-    vpbroadcastd        m10, xm10
-    mov                 r5d, t0d
- DECLARE_REG_TMP 5, 7
-    mov                 r6d, pxmaxm
-%else
     vpbroadcastd        m10, mxm
- %if isput
+%if isput
     vpbroadcastw        m11, pxmaxm
- %else
-    mov                 r6d, pxmaxm
- %endif
 %endif
     mov                 dyd, dym
-%if isput
- %if WIN64
+%if WIN64
     mov                 r8d, hm
-  DEFINE_ARGS dst, ds, src, ss, w, _, _, my, h, dy, ss3
-  %define hm r5m
-  %define dxm r8m
- %else
-  DEFINE_ARGS dst, ds, src, ss, w, h, _, my, dx, dy, ss3
-  %define hm r6m
- %endif
- %define dsm [rsp+0x98]
- %define rX r1
- %define rXd r1d
-%else ; prep
- %if WIN64
-    mov                 r7d, hm
-  DEFINE_ARGS tmp, src, ss, w, _, _, my, h, dy, ss3
-  %define hm r4m
-  %define dxm r7m
- %else
-  DEFINE_ARGS tmp, src, ss, w, h, _, my, dx, dy, ss3
-  %define hm [rsp+0x98]
- %endif
- MCT_8TAP_SCALED_REMAP_REGS_TO_PREV
- %define rX r14
- %define rXd r14d
+ DEFINE_ARGS dst, ds, src, ss, w, _, _, my, h, dy, ss3
+ %define hm r5m
+ %define dxm r8m
+%else
+ DEFINE_ARGS dst, ds, src, ss, w, h, _, my, dx, dy, ss3
+ %define hm r6m
 %endif
+%define tmpq dstq
+%define dsm [rsp+0x98]
+%define tmp_stridem dsm
+%define rX r1
+%define rXd r1d
     shr                 r7d, 11
     vpbroadcastd         m6, [base+pd_0x3ff]
     vpbroadcastd        m12, [base+s_8tap_h_rnd+r7*4]
@@ -3941,7 +3876,7 @@ cglobal prep_8tap_scaled_16bpc, 4, 14, 16, 0xe0, tmp, src, ss, w, h, mx, my, dx,
     psrad               xm4, 6
     packssdw            xm4, xm4
     movq             [tmpq], xm4
-    add                tmpq, 8
+    add                tmpq, dsq
 %endif
     dec                  hd
     jz .ret
@@ -4007,29 +3942,22 @@ cglobal prep_8tap_scaled_16bpc, 4, 14, 16, 0xe0, tmp, src, ss, w, h, mx, my, dx,
 %endif
 .w8:
     mov    dword [rsp+0x80], 1
-    movifprep   tmp_stridem, 16
     jmp .w_start
 .w16:
     mov    dword [rsp+0x80], 2
-    movifprep   tmp_stridem, 32
     jmp .w_start
 .w32:
     mov    dword [rsp+0x80], 4
-    movifprep   tmp_stridem, 64
     jmp .w_start
 .w64:
     mov    dword [rsp+0x80], 8
-    movifprep   tmp_stridem, 128
     jmp .w_start
-.w128:
-    mov    dword [rsp+0x80], 16
-    movifprep   tmp_stridem, 256
 .w_start:
     SWAP                m10, m12, m1
     SWAP                m11, m7
     ; m1=mx, m7=pxmax, m10=h_rnd, m11=h_sh, m12=free
-%if isput
     movifnidn           dsm, dsq
+%if isput
     mova         [rsp+0xb0], xm7
 %endif
     mova         [rsp+0x00], m10
@@ -4160,7 +4088,7 @@ cglobal prep_8tap_scaled_16bpc, 4, 14, 16, 0xe0, tmp, src, ss, w, h, mx, my, dx,
     vextracti128        xm5, m4, 1
     packusdw            xm4, xm5
     pminsw              xm4, [rsp+0xb0]
-    mova             [dstq], xm4
+    movu             [dstq], xm4
     add                dstq, dsm
 %else
     psrad                m4, 6
@@ -4484,8 +4412,9 @@ cglobal prep_8tap_scaled_16bpc, 4, 14, 16, 0xe0, tmp, src, ss, w, h, mx, my, dx,
     psrad                m4, 6
     vextracti128        xm5, m4, 1
     packssdw            xm4, xm5
-    mova             [tmpq], xm4
-    add                tmpq, 16
+    movq       [tmpq+dsq*0], xm4
+    movhps     [tmpq+dsq*1], xm4
+    lea                tmpq, [tmpq+dsq*2]
 %endif
     sub                  hd, 2
     jg .dy1_w4_loop
@@ -4493,36 +4422,25 @@ cglobal prep_8tap_scaled_16bpc, 4, 14, 16, 0xe0, tmp, src, ss, w, h, mx, my, dx,
     SWAP                 m10, m13
 .dy1_w8:
     mov    dword [rsp+0xa0], 1
-    movifprep   tmp_stridem, 16
     jmp .dy1_w_start
 .dy1_w16:
     mov    dword [rsp+0xa0], 2
-    movifprep   tmp_stridem, 32
     jmp .dy1_w_start
 .dy1_w32:
     mov    dword [rsp+0xa0], 4
-    movifprep   tmp_stridem, 64
     jmp .dy1_w_start
 .dy1_w64:
     mov    dword [rsp+0xa0], 8
-    movifprep   tmp_stridem, 128
     jmp .dy1_w_start
-.dy1_w128:
-    mov    dword [rsp+0xa0], 16
-    movifprep   tmp_stridem, 256
 .dy1_w_start:
     SWAP                m10, m12, m1
     SWAP                m11, m7
     ; m1=mx, m7=pxmax, m10=h_rnd, m11=h_sh, m12=free
     mov                 myd, mym
-%if isput
- %define dsm [rsp+0xb8]
+%define dsm [rsp+0xb8]
     movifnidn           dsm, dsq
+%if isput
     mova         [rsp+0xc0], xm7
-%else
- %if UNIX64
-  %define hm [rsp+0xb8]
- %endif
 %endif
     mova         [rsp+0x00], m10
     mova         [rsp+0x20], m13
@@ -4646,7 +4564,7 @@ cglobal prep_8tap_scaled_16bpc, 4, 14, 16, 0xe0, tmp, src, ss, w, h, mx, my, dx,
     vextracti128        xm5, m4, 1
     packusdw            xm4, xm5
     pminsw              xm4, [rsp+0xc0]
-    mova             [dstq], xm4
+    movu             [dstq], xm4
     add                dstq, dsm
 %else
     psrad                m4, 6
@@ -4947,8 +4865,9 @@ cglobal prep_8tap_scaled_16bpc, 4, 14, 16, 0xe0, tmp, src, ss, w, h, mx, my, dx,
     psrad                m4, 6
     vextracti128        xm5, m4, 1
     packssdw            xm4, xm5
-    mova             [tmpq], xm4
-    add                tmpq, 16
+    movq       [tmpq+dsq*0], xm4
+    movhps     [tmpq+dsq*1], xm4
+    lea                tmpq, [tmpq+dsq*2]
 %endif
     sub                  hd, 2
     jg .dy2_w4_loop
@@ -4956,30 +4875,23 @@ cglobal prep_8tap_scaled_16bpc, 4, 14, 16, 0xe0, tmp, src, ss, w, h, mx, my, dx,
     SWAP                m10, m13
 .dy2_w8:
     mov    dword [rsp+0xa0], 1
-    movifprep   tmp_stridem, 16
     jmp .dy2_w_start
 .dy2_w16:
     mov    dword [rsp+0xa0], 2
-    movifprep   tmp_stridem, 32
     jmp .dy2_w_start
 .dy2_w32:
     mov    dword [rsp+0xa0], 4
-    movifprep   tmp_stridem, 64
     jmp .dy2_w_start
 .dy2_w64:
     mov    dword [rsp+0xa0], 8
-    movifprep   tmp_stridem, 128
     jmp .dy2_w_start
-.dy2_w128:
-    mov    dword [rsp+0xa0], 16
-    movifprep   tmp_stridem, 256
 .dy2_w_start:
     SWAP                m10, m12, m1
     SWAP                m11, m7
     ; m1=mx, m7=pxmax, m10=h_rnd, m11=h_sh, m12=free
     mov                 myd, mym
-%if isput
     movifnidn           dsm, dsq
+%if isput
     mova         [rsp+0xc0], xm7
 %endif
     mova         [rsp+0x00], m10
@@ -5104,7 +5016,7 @@ cglobal prep_8tap_scaled_16bpc, 4, 14, 16, 0xe0, tmp, src, ss, w, h, mx, my, dx,
     vextracti128        xm5, m4, 1
     packusdw            xm4, xm5
     pminsw              xm4, [rsp+0xc0]
-    mova             [dstq], xm4
+    movu             [dstq], xm4
     add                dstq, dsm
 %else
     psrad                m4, 6
@@ -5178,20 +5090,23 @@ DECLARE_REG_TMP 6, 5
 DECLARE_REG_TMP 6, 8
 %endif
 
-%define PUT_8TAP_SCALED_FN FN put_8tap_scaled,
+%macro SCALED_FN 3-4 ; prefix, name, type, jmp_to
+cglobal %1_%2_16bpc
+    mov                 t0d, FILTER_%3
+    mov                 t1d, t0d
+%if %0 == 4 ; skip the jump in the last filter
+    jmp mangle(private_prefix %+ _%4_avx2)
+%endif
+%endmacro
+
+%define PUT_8TAP_SCALED_FN SCALED_FN put_8tap_scaled,
 BILIN_SCALED_FN put
 PUT_8TAP_SCALED_FN sharp,   SHARP,   put_8tap_scaled_16bpc
 PUT_8TAP_SCALED_FN smooth,  SMOOTH,  put_8tap_scaled_16bpc
 PUT_8TAP_SCALED_FN regular, REGULAR
 MC_8TAP_SCALED put
 
-%if WIN64
-DECLARE_REG_TMP 5, 4
-%else
-DECLARE_REG_TMP 6, 7
-%endif
-
-%define PREP_8TAP_SCALED_FN FN prep_8tap_scaled,
+%define PREP_8TAP_SCALED_FN SCALED_FN prep_8tap_scaled,
 BILIN_SCALED_FN prep
 PREP_8TAP_SCALED_FN sharp,   SHARP,   prep_8tap_scaled_16bpc
 PREP_8TAP_SCALED_FN smooth,  SMOOTH,  prep_8tap_scaled_16bpc
