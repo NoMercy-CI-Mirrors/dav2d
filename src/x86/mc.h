@@ -59,6 +59,14 @@ decl_fn(warp8x8t, dav2d_warp_affine_8x8t);
 decl_fn(ext_warp4x4, dav2d_ext_warp4x4);
 decl_fn(ext_warp4x4t, dav2d_ext_warp4x4t);
 decl_fn(emu_edge, dav2d_emu_edge);
+decl_mc_scaled_fn(BF(dav2d_put_8tap_scaled_regular, avx2));
+decl_mc_scaled_fn(BF(dav2d_put_8tap_scaled_smooth, avx2));
+decl_mc_scaled_fn(BF(dav2d_put_8tap_scaled_sharp, avx2));
+decl_mc_scaled_fn(BF(dav2d_put_bilin_scaled, avx2));
+decl_mct_scaled_fn(BF(dav2d_prep_8tap_scaled_regular, avx2));
+decl_mct_scaled_fn(BF(dav2d_prep_8tap_scaled_smooth, avx2));
+decl_mct_scaled_fn(BF(dav2d_prep_8tap_scaled_sharp, avx2));
+decl_mct_scaled_fn(BF(dav2d_prep_bilin_scaled, avx2));
 decl_fn(morph, dav2d_morph);
 decl_fn(sad_refine_mv, dav2d_sad_refine_mv);
 decl_fn(opfl_refine_mv, dav2d_opfl_refine_mv);
@@ -90,6 +98,14 @@ static ALWAYS_INLINE void mc_dsp_init_x86(Dav2dMCDSPContext *const c) {
     c->opfl_refine_mv = BF(dav2d_opfl_refine_mv, avx2);
     c->sad_refine_mv = BF(dav2d_sad_refine_mv, avx2);
 #if BITDEPTH == 8
+    init_mc_scaled_fn(DAV2D_FILTER_8TAP_REGULAR,  8tap_scaled_regular, avx2);
+    init_mc_scaled_fn(DAV2D_FILTER_8TAP_SMOOTH,   8tap_scaled_smooth,  avx2);
+    init_mc_scaled_fn(DAV2D_FILTER_8TAP_SHARP,    8tap_scaled_sharp,   avx2);
+    init_mc_scaled_fn(DAV2D_FILTER_BILINEAR,      bilin_scaled,        avx2);
+    init_mct_scaled_fn(DAV2D_FILTER_8TAP_REGULAR, 8tap_scaled_regular, avx2);
+    init_mct_scaled_fn(DAV2D_FILTER_8TAP_SMOOTH,  8tap_scaled_smooth,  avx2);
+    init_mct_scaled_fn(DAV2D_FILTER_8TAP_SHARP,   8tap_scaled_sharp,   avx2);
+    init_mct_scaled_fn(DAV2D_FILTER_BILINEAR,     bilin_scaled,        avx2);
     c->ext_warp4x4  = BF(dav2d_ext_warp4x4, avx2);
     c->ext_warp4x4t = BF(dav2d_ext_warp4x4t, avx2);
 #endif
