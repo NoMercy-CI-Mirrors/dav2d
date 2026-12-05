@@ -55,29 +55,33 @@ void (name)(entry buf[][GRAIN_WIDTH], \
             const intptr_t uv, unsigned seed HIGHBD_DECL_SUFFIX)
 typedef decl_generate_grain_uv_fn(*generate_grain_uv_fn);
 
-#define decl_fgy_32x32xn_fn(name) \
+/* apply film grain to the Y plane in a horizontal slice of 32x32 or 16x16
+ * blocks, depending on data->block_size */
+#define decl_fgy_slice_fn(name) \
 void (name)(pixel *dst_row, const pixel *src_row, ptrdiff_t stride, \
             const Dav2dFilmGrainData *data, unsigned seed, \
             size_t pw, const uint8_t scaling[SCALING_SIZE], \
             const entry grain_lut[][GRAIN_WIDTH], \
             int bh, int row_num HIGHBD_DECL_SUFFIX)
-typedef decl_fgy_32x32xn_fn(*fgy_32x32xn_fn);
+typedef decl_fgy_slice_fn(*fgy_slice_fn);
 
-#define decl_fguv_32x32xn_fn(name) \
+/* apply film grain to the U/V plane in a horizontal slice of (subsampled)
+ * 32x32 or 16x16 blocks, depending on data->block_size */
+#define decl_fguv_slice_fn(name) \
 void (name)(pixel *dst_row, const pixel *src_row, ptrdiff_t stride, \
             const Dav2dFilmGrainData *data, unsigned seed, size_t pw, \
             const uint8_t scaling[SCALING_SIZE], \
             const entry grain_lut[][GRAIN_WIDTH], int bh, int row_num, \
             const pixel *luma_row, ptrdiff_t luma_stride, \
             int uv_pl, int is_id HIGHBD_DECL_SUFFIX)
-typedef decl_fguv_32x32xn_fn(*fguv_32x32xn_fn);
+typedef decl_fguv_slice_fn(*fguv_slice_fn);
 
 typedef struct Dav2dFilmGrainDSPContext {
     generate_grain_y_fn generate_grain_y;
     generate_grain_uv_fn generate_grain_uv[3];
 
-    fgy_32x32xn_fn fgy_32x32xn;
-    fguv_32x32xn_fn fguv_32x32xn[3];
+    fgy_slice_fn fgy_slice;
+    fguv_slice_fn fguv_slice[3];
 } Dav2dFilmGrainDSPContext;
 
 bitfn_decls(void dav2d_film_grain_dsp_init, Dav2dFilmGrainDSPContext *c);

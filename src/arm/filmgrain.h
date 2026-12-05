@@ -191,9 +191,9 @@ static ALWAYS_INLINE void film_grain_dsp_init_arm(Dav2dFilmGrainDSPContext *cons
     c->generate_grain_uv[DAV2D_PIXEL_LAYOUT_I422 - 1] = BF(dav2d_generate_grain_uv_422, neon);
     c->generate_grain_uv[DAV2D_PIXEL_LAYOUT_I444 - 1] = BF(dav2d_generate_grain_uv_444, neon);
 #if 0
-    c->fgy_32x32xn = fgy_32x32xn_neon;
-    c->fguv_32x32xn[DAV2D_PIXEL_LAYOUT_I420 - 1] = fguv_32x32xn_420_neon;
-    c->fguv_32x32xn[DAV2D_PIXEL_LAYOUT_I422 - 1] = fguv_32x32xn_422_neon;
-    c->fguv_32x32xn[DAV2D_PIXEL_LAYOUT_I444 - 1] = fguv_32x32xn_444_neon;
+    c->fgy_slice = fgy_32x32xn_neon;
+    c->fguv_slice[DAV2D_PIXEL_LAYOUT_I420 - 1] = fguv_32x32xn_420_neon;
+    c->fguv_slice[DAV2D_PIXEL_LAYOUT_I422 - 1] = fguv_32x32xn_422_neon;
+    c->fguv_slice[DAV2D_PIXEL_LAYOUT_I444 - 1] = fguv_32x32xn_444_neon;
 #endif
 }

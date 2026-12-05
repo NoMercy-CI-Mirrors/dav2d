@@ -865,7 +865,7 @@ INIT_YMM avx2
     RET
 %endmacro
 
-; the body of fgy_32x32xn for one block size, after the common part of the
+; the body of fgy_slice for one block size, after the common part of the
 ; prologue; 16x16 blocks are processed in pairs of horizontally adjacent
 ; blocks, one per 128-bit lane
 %macro FGY_FN 1 ; block size
@@ -1418,7 +1418,7 @@ INIT_YMM avx2
 %endmacro
 
 INIT_YMM avx2
-cglobal fgy_32x32xn_8bpc, 6, 13, 15, dst, src, stride, fg_data, seed, w, \
+cglobal fgy_slice_8bpc, 6, 13, 15, dst, src, stride, fg_data, seed, w, \
                                      scaling, grain_lut, h, sby
     mov            r12d, seedd
     mov              r4, wq

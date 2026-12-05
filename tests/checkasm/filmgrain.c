@@ -159,7 +159,7 @@ static void check_fgy_sbrow(const Dav2dFilmGrainDSPContext *const dsp) {
                  int bh, int row_num HIGHBD_DECL_SUFFIX);
 
     for (int bs = 16; bs <= 32; bs <<= 1)
-        if (check_func(dsp->fgy_32x32xn, "fgy_%dx%dxn_%dbpc", bs, bs, BITDEPTH)) {
+        if (check_func(dsp->fgy_slice, "fgy_slice_bs%d_%dbpc", bs, BITDEPTH)) {
             ALIGN_STK_16(Dav2dFilmGrainData, fg_data, 16,);
             ALIGN_STK_16(entry, grain_lut, GRAIN_HEIGHT + 1,[GRAIN_WIDTH]);
             ALIGN_STK_64(uint8_t, scaling, SCALING_SIZE,);
@@ -246,7 +246,7 @@ static void check_fgy_sbrow(const Dav2dFilmGrainDSPContext *const dsp) {
                       1 HIGHBD_TAIL_SUFFIX);
         }
 
-    report("fgy_32x32xn");
+    report("fgy_slice");
 }
 
 static void check_fguv_sbrow(const Dav2dFilmGrainDSPContext *const dsp) {
@@ -271,9 +271,9 @@ static void check_fguv_sbrow(const Dav2dFilmGrainDSPContext *const dsp) {
             const ptrdiff_t stride = c_dst_stride;
 
             for (int csfl = 0; csfl <= 1; csfl++) {
-                if (check_func(dsp->fguv_32x32xn[layout_idx],
-                               "fguv_%dx%dxn_%dbpc_%s_csfl%d",
-                               bs, bs, BITDEPTH, ss_name[layout_idx], csfl))
+                if (check_func(dsp->fguv_slice[layout_idx],
+                               "fguv_slice_bs%d_%dbpc_%s_csfl%d",
+                               bs, BITDEPTH, ss_name[layout_idx], csfl))
                 {
                     ALIGN_STK_16(Dav2dFilmGrainData, fg_data, 1,);
                     ALIGN_STK_16(entry, grain_lut, 2,[GRAIN_HEIGHT + 1][GRAIN_WIDTH]);
@@ -400,7 +400,7 @@ static void check_fguv_sbrow(const Dav2dFilmGrainDSPContext *const dsp) {
             }
         }
 
-    report("fguv_32x32xn");
+    report("fguv_slice");
 }
 
 void bitfn(checkasm_check_filmgrain)(void) {

@@ -165,13 +165,13 @@ static inline entry sample_lut(const entry grain_lut[][GRAIN_WIDTH], const int b
                     [offx + x + (bs >> subx) * bx];
 }
 
-static void fgy_32x32xn_c(pixel *const dst_row, const pixel *const src_row,
-                          const ptrdiff_t stride,
-                          const Dav2dFilmGrainData *const data,
-                          const unsigned in_seed, const size_t pw,
-                          const uint8_t scaling[SCALING_SIZE],
-                          const entry grain_lut[][GRAIN_WIDTH],
-                          const int bh, const int row_num HIGHBD_DECL_SUFFIX)
+static void fgy_slice_c(pixel *const dst_row, const pixel *const src_row,
+                        const ptrdiff_t stride,
+                        const Dav2dFilmGrainData *const data,
+                        const unsigned in_seed, const size_t pw,
+                        const uint8_t scaling[SCALING_SIZE],
+                        const entry grain_lut[][GRAIN_WIDTH],
+                        const int bh, const int row_num HIGHBD_DECL_SUFFIX)
 {
     const int rows = 1 + (data->overlap_flag && row_num > 0);
     const int bitdepth_min_8 = bitdepth_from_max(bitdepth_max) - 8;
@@ -284,14 +284,14 @@ static void fgy_32x32xn_c(pixel *const dst_row, const pixel *const src_row,
 }
 
 static NOINLINE void
-fguv_32x32xn_c(pixel *const dst_row, const pixel *const src_row,
-               const ptrdiff_t stride, const Dav2dFilmGrainData *const data,
-               const unsigned in_seed,
-               const size_t pw, const uint8_t scaling[SCALING_SIZE],
-               const entry grain_lut[][GRAIN_WIDTH], const int bh,
-               const int row_num, const pixel *const luma_row,
-               const ptrdiff_t luma_stride, const int uv, const int is_id,
-               const int sx, const int sy HIGHBD_DECL_SUFFIX)
+fguv_slice_c(pixel *const dst_row, const pixel *const src_row,
+             const ptrdiff_t stride, const Dav2dFilmGrainData *const data,
+             const unsigned in_seed,
+             const size_t pw, const uint8_t scaling[SCALING_SIZE],
+             const entry grain_lut[][GRAIN_WIDTH], const int bh,
+             const int row_num, const pixel *const luma_row,
+             const ptrdiff_t luma_stride, const int uv, const int is_id,
+             const int sx, const int sy HIGHBD_DECL_SUFFIX)
 {
     const int rows = 1 + (data->overlap_flag && row_num > 0);
     const int bitdepth_min_8 = bitdepth_from_max(bitdepth_max) - 8;
@@ -419,10 +419,10 @@ fguv_32x32xn_c(pixel *const dst_row, const pixel *const src_row,
 }
 
 #define fguv_ss_fn(nm, ss_x, ss_y) \
-static decl_fguv_32x32xn_fn(fguv_32x32xn_##nm##_c) { \
-    fguv_32x32xn_c(dst_row, src_row, stride, data, seed, pw, scaling, grain_lut, \
-                   bh, row_num, luma_row, luma_stride, uv_pl, is_id, ss_x, ss_y \
-                   HIGHBD_TAIL_SUFFIX); \
+static decl_fguv_slice_fn(fguv_slice_##nm##_c) { \
+    fguv_slice_c(dst_row, src_row, stride, data, seed, pw, scaling, grain_lut, \
+                 bh, row_num, luma_row, luma_stride, uv_pl, is_id, ss_x, ss_y \
+                 HIGHBD_TAIL_SUFFIX); \
 }
 
 fguv_ss_fn(420, 1, 1);
@@ -443,10 +443,10 @@ COLD void bitfn(dav2d_film_grain_dsp_init)(Dav2dFilmGrainDSPContext *const c) {
     c->generate_grain_uv[DAV2D_PIXEL_LAYOUT_I422 - 1] = generate_grain_uv_422_c;
     c->generate_grain_uv[DAV2D_PIXEL_LAYOUT_I444 - 1] = generate_grain_uv_444_c;
 
-    c->fgy_32x32xn = fgy_32x32xn_c;
-    c->fguv_32x32xn[DAV2D_PIXEL_LAYOUT_I420 - 1] = fguv_32x32xn_420_c;
-    c->fguv_32x32xn[DAV2D_PIXEL_LAYOUT_I422 - 1] = fguv_32x32xn_422_c;
-    c->fguv_32x32xn[DAV2D_PIXEL_LAYOUT_I444 - 1] = fguv_32x32xn_444_c;
+    c->fgy_slice = fgy_slice_c;
+    c->fguv_slice[DAV2D_PIXEL_LAYOUT_I420 - 1] = fguv_slice_420_c;
+    c->fguv_slice[DAV2D_PIXEL_LAYOUT_I422 - 1] = fguv_slice_422_c;
+    c->fguv_slice[DAV2D_PIXEL_LAYOUT_I444 - 1] = fguv_slice_444_c;
 
 #if HAVE_ASM
 #if ARCH_AARCH64 || ARCH_ARM

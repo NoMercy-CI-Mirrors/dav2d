@@ -182,9 +182,9 @@ void bitfn(dav2d_apply_grain_row)(const Dav2dFilmGrainDSPContext *const dsp,
 
     if (data->num_points[0]) {
         const int bh = imin(out->p.h - row * bs, bs);
-        dsp->fgy_32x32xn(((pixel *) out->data[0]) + row * bs * PXSTRIDE(out->stride[0]),
-                         luma_src, out->stride[0], data, seed,
-                         out->p.w, scaling[0], grain_lut[0], bh, row HIGHBD_TAIL_SUFFIX);
+        dsp->fgy_slice(((pixel *) out->data[0]) + row * bs * PXSTRIDE(out->stride[0]),
+                       luma_src, out->stride[0], data, seed,
+                       out->p.w, scaling[0], grain_lut[0], bh, row HIGHBD_TAIL_SUFFIX);
     }
 
     if (!data->num_points[1] && !data->num_points[2] &&
@@ -207,21 +207,21 @@ void bitfn(dav2d_apply_grain_row)(const Dav2dFilmGrainDSPContext *const dsp,
     const ptrdiff_t uv_off = row * bs * PXSTRIDE(out->stride[1]) >> ss_y;
     if (data->chroma_scaling_from_luma) {
         for (int pl = 0; pl < 2; pl++)
-            dsp->fguv_32x32xn[in->p.layout - 1](((pixel *) out->data[1 + pl]) + uv_off,
-                                                ((const pixel *) in->data[1 + pl]) + uv_off,
-                                                in->stride[1], data, seed, cpw,
-                                                scaling[0], grain_lut[1 + pl],
-                                                bh, row, luma_src, in->stride[0],
-                                                pl, is_id HIGHBD_TAIL_SUFFIX);
+            dsp->fguv_slice[in->p.layout - 1](((pixel *) out->data[1 + pl]) + uv_off,
+                                              ((const pixel *) in->data[1 + pl]) + uv_off,
+                                              in->stride[1], data, seed, cpw,
+                                              scaling[0], grain_lut[1 + pl],
+                                              bh, row, luma_src, in->stride[0],
+                                              pl, is_id HIGHBD_TAIL_SUFFIX);
     } else {
         for (int pl = 0; pl < 2; pl++)
             if (data->num_points[1 + pl])
-                dsp->fguv_32x32xn[in->p.layout - 1](((pixel *) out->data[1 + pl]) + uv_off,
-                                                    ((const pixel *) in->data[1 + pl]) + uv_off,
-                                                    in->stride[1], data, seed, cpw,
-                                                    scaling[1 + pl], grain_lut[1 + pl],
-                                                    bh, row, luma_src, in->stride[0],
-                                                    pl, is_id HIGHBD_TAIL_SUFFIX);
+                dsp->fguv_slice[in->p.layout - 1](((pixel *) out->data[1 + pl]) + uv_off,
+                                                  ((const pixel *) in->data[1 + pl]) + uv_off,
+                                                  in->stride[1], data, seed, cpw,
+                                                  scaling[1 + pl], grain_lut[1 + pl],
+                                                  bh, row, luma_src, in->stride[0],
+                                                  pl, is_id HIGHBD_TAIL_SUFFIX);
     }
 }
 
