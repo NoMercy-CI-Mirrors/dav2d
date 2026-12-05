@@ -604,6 +604,7 @@ void dav2d_flush(Dav2dContext *const c) {
     c->dpb_poc = c->dpb_mlayer = 0;
     c->seen_layer_in_tu = 0;
     c->cached_error = 0;
+    c->invalid_refs = 0;
 
     for (int i = 0; i < DAV2D_NUM_REF_FRAMES; i++) {
         if (c->refs[i].p.p.frame_hdr)

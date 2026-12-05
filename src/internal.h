@@ -186,6 +186,7 @@ struct Dav2dContext {
         Dav2dRef *ccsomap;
         int refpoc[7];
     } refs[DAV2D_NUM_REF_FRAMES];
+    uint16_t invalid_refs; // slots that a RAS frame made invalid as references
     Dav2dMemPool *cdf_pool;
     CdfThreadContext cdf[DAV2D_NUM_REF_FRAMES];
     Dav2dMemPool *fgm_pool;

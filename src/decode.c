@@ -6014,6 +6014,7 @@ int dav2d_submit_frame(Dav2dContext *const c) {
         if (refresh_frame_flags & (1 << i)) {
             if (c->refs[i].p.p.frame_hdr)
                 dav2d_thread_picture_unref(&c->refs[i].p);
+            c->invalid_refs &= ~(1 << i);
             dav2d_cdf_thread_unref(&c->cdf[i]);
             dav2d_ref_dec(&c->refs[i].segmap);
             dav2d_ref_dec(&c->refs[i].refmvs);

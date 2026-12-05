@@ -788,6 +788,30 @@ static int read_frame_size(Dav2dContext *const c, GetBits *const gb) {
     return 0;
 }
 
+static int mlayer_depends_on(const Dav2dSequenceHeader *const seqhdr,
+                             const int a, const int b)
+{
+    if (a == b) return 1;
+    if (!seqhdr->mlayer_dependency_present) return a > b;
+    unsigned seen = 1U << a, todo = seen;
+    while (todo) {
+        const int m = ctz(todo);
+        if (m == b) return 1;
+        const unsigned deps = seqhdr->mlayer_dependencies[m] & ~seen;
+        seen |= deps;
+        todo = (todo & (todo - 1)) | deps;
+    }
+    return 0;
+}
+
+static int is_ltr_ref(const Dav2dFrameHeader *const hdr,
+                      const Dav2dFrameHeader *const refhdr)
+{
+    for (int n = 0; n < hdr->n_ltr_refs; n++)
+        if (refhdr->ltr_id == hdr->ltr_refs[n]) return 1;
+    return 0;
+}
+
 static int get_ref_frames(Dav2dContext *const c, const int have_resolution) {
     const Dav2dSequenceHeader *const seqhdr = c->seq_hdr;
     Dav2dFrameHeader *const hdr = c->frame_hdr;
@@ -1193,13 +1217,20 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
             if (seqhdr->number_of_bits_for_lt_frame_id)
                 hdr->ltr_id =
                     dav2d_get_bits(gb, seqhdr->number_of_bits_for_lt_frame_id) - 1;
-        } else if (obu_type == DAV2D_OBU_RAS || obu_type == DAV2D_OBU_OPEN_LOOP_KF) {
+        }
+        if (obu_type == DAV2D_OBU_RAS || obu_type == DAV2D_OBU_OPEN_LOOP_KF) {
             if (seqhdr->number_of_bits_for_lt_frame_id) {
-                hdr->n_ref_frames = dav2d_get_bits(gb, 3);
-                for (int n = 0; n < hdr->n_ref_frames; n++) {
-                    assert(n < (int)ARRAY_SIZE(hdr->refidx));
-                    hdr->refidx[n] =
+                hdr->n_ltr_refs = dav2d_get_bits(gb, 3);
+                for (int n = 0; n < hdr->n_ltr_refs; n++) {
+                    assert(n < (int)ARRAY_SIZE(hdr->ltr_refs));
+                    hdr->ltr_refs[n] =
                         dav2d_get_bits(gb, seqhdr->number_of_bits_for_lt_frame_id);
+                    int found = 0;
+                    for (int i = 0; i < seqhdr->ref_frames && !found; i++) {
+                        const Dav2dFrameHeader *const refhdr = c->refs[i].p.p.frame_hdr;
+                        found = refhdr && refhdr->ltr_id == hdr->ltr_refs[n];
+                    }
+                    if (!found) goto error;
                 }
             }
         }
@@ -1257,8 +1288,15 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
 #endif
     }
 
-    // FIXME special cases for bridge and ras frames
-    if (obu_type == DAV2D_OBU_CLOSED_LOOP_KF && !seqhdr->max_mlayer_id) {
+    // FIXME special cases for bridge frames
+    if (obu_type == DAV2D_OBU_RAS && !seqhdr->max_mlayer_id) {
+        hdr->refresh_frame_flags = (1 << seqhdr->ref_frames) - 1;
+        for (int i = 0; i < seqhdr->ref_frames; i++) {
+            const Dav2dFrameHeader *const refhdr = c->refs[i].p.p.frame_hdr;
+            if (refhdr && is_ltr_ref(hdr, refhdr))
+                hdr->refresh_frame_flags &= ~(1 << i);
+        }
+    } else if (obu_type == DAV2D_OBU_CLOSED_LOOP_KF && !seqhdr->max_mlayer_id) {
         hdr->refresh_frame_flags = (1 << seqhdr->ref_frames) - 1;
     } else if (obu_type == DAV2D_OBU_OPEN_LOOP_KF || obu_type == DAV2D_OBU_CLOSED_LOOP_KF) {
         if (seqhdr->short_refresh_frame_flags) {
@@ -1283,6 +1321,18 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
            hdr->refresh_frame_flags,
            (gb->ptr - init_ptr) * 8 - gb->bits_left);
 #endif
+
+    if (obu_type == DAV2D_OBU_RAS) {
+        for (int i = 0; i < seqhdr->ref_frames; i++) {
+            const Dav2dFrameHeader *const refhdr = c->refs[i].p.p.frame_hdr;
+            if (refhdr && !mlayer_depends_on(seqhdr, refhdr->mlayer_id, hdr->mlayer_id))
+                continue;
+            if (refhdr && is_ltr_ref(hdr, refhdr))
+                c->invalid_refs &= ~(1 << i);
+            else
+                c->invalid_refs |= 1 << i;
+        }
+    }
 
     int explicit_ref_frame_map;
     if (IS_INTER_OR_SWITCH(hdr)) {
@@ -1342,6 +1392,8 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
                    (gb->ptr - init_ptr) * 8 - gb->bits_left);
 #endif
         }
+        for (int n = 0; n < hdr->n_ref_frames; n++)
+            if (c->invalid_refs & (1 << hdr->refidx[n])) goto error;
 
         // FIXME bru
 
@@ -3111,6 +3163,7 @@ skip:
     for (int i = 0, first = 1; i < DAV2D_NUM_REF_FRAMES; i++) {
         if (c->frame_hdr->refresh_frame_flags & (1 << i)) {
             dav2d_thread_picture_unref(&c->refs[i].p);
+            c->invalid_refs &= ~(1 << i);
             if (!first && c->frame_hdr->frame_type == DAV2D_FRAME_TYPE_SWITCH)
                 continue;
             first = 0;

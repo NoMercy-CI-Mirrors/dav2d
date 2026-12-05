@@ -526,6 +526,8 @@ typedef struct Dav2dFrameHeader {
     uint8_t show_existing_frame;
     int8_t existing_frame_idx;
     int8_t ltr_id;
+    uint8_t n_ltr_refs; ///< number of long-term key frames kept by a RAS frame
+    uint8_t ltr_refs[DAV2D_REFS_PER_FRAME]; ///< their long-term frame IDs
     uint8_t restricted_prediction_switch;
     uint8_t show_immediate;
     uint8_t show_implicit;
