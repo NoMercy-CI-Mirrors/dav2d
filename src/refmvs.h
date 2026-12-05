@@ -287,15 +287,15 @@ static ALWAYS_INLINE mv scale_tmv(const union tmv in, const int sf) {
 
 static ALWAYS_INLINE unsigned quantize_mv_comp(const unsigned absv) {
     assert(absv < 2048);
-    if (!absv) return 0;
-    const int nbits = imax(ulog2(absv) - 4, 0);
+    const int nbits = ulog2(absv | 16) - 4;
     assert((unsigned) nbits <= 6U);
     return (absv >> nbits) + 16 * nbits;
 }
 
 static ALWAYS_INLINE union qmv quantize_mv(const union mv mv) {
     const int absy = abs(mv.y), absx = abs(mv.x);
-    if (imax(absx, absy) >= 2048) return (union qmv) { .n = INVALID_TRAJ };
+    if ((absy | absx) < 32) return (union qmv) { .y = mv.y, .x = mv.x };
+    if ((absy | absx) >= 2048) return (union qmv) { .n = INVALID_TRAJ };
     return (union qmv) {
         .y = apply_sign(quantize_mv_comp(absy), mv.y),
         .x = apply_sign(quantize_mv_comp(absx), mv.x),
