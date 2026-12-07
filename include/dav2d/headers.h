@@ -117,6 +117,12 @@ enum Dav2dOpflRefine {
     DAV2D_OPFL_REFINE_AUTO = 3,       ///< signaled per frame (sequence header only)
 };
 
+enum Dav2dTipMode {
+    DAV2D_TIP_DISABLED = 0,
+    DAV2D_TIP_REF_AND_OUTPUT = 1, ///< TIP blocks and TIP output frames
+    DAV2D_TIP_REF_ONLY = 2,       ///< TIP blocks only (disable_tip_output)
+};
+
 enum Dav2dTipFrameMode {
     DAV2D_TIP_FRAME_DISABLED = 0,
     DAV2D_TIP_FRAME_AS_REF = 1,    ///< TIP frame used as a reference
@@ -447,7 +453,8 @@ typedef struct Dav2dSequenceHeader {
     uint8_t def_max_bvp_drl_bits, allow_max_bvp_drl_bits;
     uint8_t num_same_ref_comp;
 
-    uint8_t tip, tip_hole_fill;
+    uint8_t /*enum Dav2dTipMode*/ tip;
+    uint8_t tip_hole_fill;
     uint8_t mv_traj, bawp, cwp, imp_msk_bld;
     uint8_t db_sub_pu, tip_explicit_qp;
 

@@ -493,7 +493,9 @@ static NOINLINE int parse_seq_hdr(Dav2dSequenceHeader *const hdr,
 #endif
 
     if (!hdr->reduced_still_picture_header) {
-        hdr->tip = dav2d_get_bit(gb) ? 1 + dav2d_get_bit(gb) : 0;
+        hdr->tip = !dav2d_get_bit(gb) ? DAV2D_TIP_DISABLED :
+                   !dav2d_get_bit(gb) ? DAV2D_TIP_REF_AND_OUTPUT :
+                                        DAV2D_TIP_REF_ONLY;
         if (hdr->tip)
             hdr->tip_hole_fill = dav2d_get_bit(gb);
         hdr->mv_traj = dav2d_get_bit(gb);
@@ -503,7 +505,7 @@ static NOINLINE int parse_seq_hdr(Dav2dSequenceHeader *const hdr,
         hdr->cwp = dav2d_get_bit(gb);
         hdr->imp_msk_bld = dav2d_get_bit(gb);
         hdr->db_sub_pu = dav2d_get_bit(gb);
-        if (hdr->tip == 1 && hdr->db_sub_pu)
+        if (hdr->tip == DAV2D_TIP_REF_AND_OUTPUT && hdr->db_sub_pu)
             hdr->tip_explicit_qp = dav2d_get_bit(gb);
     }
 #if DEBUG_SEQ_HDR
@@ -1457,6 +1459,12 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
                 dav2d_get_bit(gb) ? DAV2D_OPFL_REFINE_SWITCHABLE :
                 dav2d_get_bit(gb) ? DAV2D_OPFL_REFINE_ALL :
                                     DAV2D_OPFL_REFINE_NONE;
+        }
+        if ((obu_type == DAV2D_OBU_TIP || obu_type == DAV2D_OBU_LEADING_TIP) &&
+            (hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_OUTPUT ||
+             seqhdr->tip != DAV2D_TIP_REF_AND_OUTPUT))
+        {
+            goto error;
         }
 #if DEBUG_FRAME_HDR
         printf("HDR: post-refinemv-tip[opfl/refine:%d,tip:%d,holefill:%d,"
