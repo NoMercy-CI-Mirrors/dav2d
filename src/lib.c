@@ -470,7 +470,11 @@ static int output_image(Dav2dContext *const c, Dav2dPicture *const out) {
         return res;
     }
 
-    const int res = dav2d_apply_grain(c, out, &q->p.p);
+    int res = 0;
+    if (c->apply_grain)
+        res = dav2d_apply_grain(c, out, &q->p.p);
+    else
+        dav2d_picture_ref(out, &q->p.p);
     dav2d_thread_picture_unref(&q->p);
     return res;
 }
@@ -582,7 +586,7 @@ int dav2d_apply_grain(Dav2dContext *const c, Dav2dPicture *const out,
     validate_input_or_ret(out != NULL, DAV2D_ERR(EINVAL));
     validate_input_or_ret(in != NULL, DAV2D_ERR(EINVAL));
 
-    if (!has_grain(in) || !c->apply_grain) {
+    if (!has_grain(in)) {
         dav2d_picture_ref(out, in);
         return 0;
     }
