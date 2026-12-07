@@ -2216,7 +2216,7 @@ static int tip_pred(Dav2dTaskContext *const t,
     const int step = 2 << (f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_OUTPUT ?
                            !opfl :
                            ((!opfl && imin(bw4, bh4) >= 4) || b->bs == BS_256x256));
-    opfl &= !!f->seq_hdr->opfl_refine && f->frame_hdr->has_bothside_refs;
+    opfl &= f->frame_hdr->opfl_refine_type && f->frame_hdr->has_bothside_refs;
     ptrdiff_t off_y = 0;
     uint8_t *const mask = t->scratch.seg_mask;
     const int bacp = f->seq_hdr->imp_msk_bld && b->cwp_idx == 8 &&

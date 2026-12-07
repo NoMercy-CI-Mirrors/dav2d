@@ -892,7 +892,7 @@ static void derive_lowest_px(Dav2dTaskContext *const t,
                            f->refdist[ref.ref[0]] == -f->refdist[ref.ref[1]];
         const int step = 2 << (f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_OUTPUT ? !opfl :
                                ((!opfl && imin(bw4, bh4) >= 4) || b->bs == BS_256x256));
-        opfl &= !!f->seq_hdr->opfl_refine && f->frame_hdr->has_bothside_refs;
+        opfl &= f->frame_hdr->opfl_refine_type && f->frame_hdr->has_bothside_refs;
 
         const ptrdiff_t t_stride = f->rf.rp_stride;
         const int x4e = t->bx >> 6, bx4 = t->bx & 63;
