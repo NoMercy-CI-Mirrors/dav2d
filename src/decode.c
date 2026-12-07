@@ -4650,7 +4650,7 @@ static void setup_tile(Dav2dTileState *const ts,
             &f->frame_thread.pal_idx[(size_t)tile_start_off * size_mul[1] >> 3] :
             NULL;
         ts->frame_thread[p].pal = f->frame_thread.pal ?
-            &f->frame_thread.pal[(size_t)tile_start_off >> 6] :
+            &f->frame_thread.pal[((size_t)tile_start_off >> 6) << !!f->seq_hdr->hbd] :
             NULL;
         ts->frame_thread[p].cbi = f->frame_thread.cbi ?
             &f->frame_thread.cbi[(size_t)tile_start_off * size_mul[0] >> 6] :
