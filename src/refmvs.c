@@ -2244,10 +2244,11 @@ int dav2d_refmvs_init_frame(refmvs_frame *const rf,
     uint64_t flipmask = 0;
     for (int i = 0; i < frm_hdr->n_ref_frames; i++) {
         for (int n = 0; n < frm_hdr->n_ref_frames; n++) {
-            const int flip = rf->ref_sign[i] == rf->ref_sign[n] ?
+            const int sign_i = rf->pocdiff[i] > 0, sign_n = rf->pocdiff[n] > 0;
+            const int flip = rf->pocdiff[i] && rf->pocdiff[n] && sign_i == sign_n ?
                              get_poc_diff(seq_hdr->order_hint_n_bits,
                                           ref_poc[i], ref_poc[n]) < 0 :
-                             rf->ref_sign[n];
+                             rf->pocdiff[i] < 0 && sign_n;
             flipmask |= ((uint64_t) flip) << (i * 8 + n);
         }
     }
