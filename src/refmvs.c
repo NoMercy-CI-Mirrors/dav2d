@@ -2312,9 +2312,7 @@ int dav2d_refmvs_init_frame(refmvs_frame *const rf,
             if (!rp_ref[n]) ref_done[n][0] = ref_done[n][1] = 1;
         }
 
-        if (seq_hdr->tip && (rf->ref_sign[rf->tip.ref.ref[0]] ||
-                             rf->ref_sign[rf->tip.ref.ref[1]]))
-        {
+        if (seq_hdr->tip && (frm_hdr->has_bothside_refs || first_fut >= 2)) {
             const int o = rev_topo_order[rf->tip.ref.ref[0]] >
                               rev_topo_order[rf->tip.ref.ref[1]];
             const int dir = get_poc_diff(seq_hdr->order_hint_n_bits,
