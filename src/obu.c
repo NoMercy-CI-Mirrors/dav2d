@@ -990,6 +990,10 @@ static int derive_pri_sec_ref(const Dav2dContext *const c) {
     for (int i = 0; i < hdr->n_ref_frames; i++) {
         const Dav2dFrameHeader *const refhdr = c->refs[hdr->refidx[i]].p.p.frame_hdr;
         if (!refhdr || refhdr->frame_type != DAV2D_FRAME_TYPE_INTER) continue;
+        int j; // only the first slot holding a frame is a candidate
+        for (j = 0; j < hdr->refidx[i]; j++)
+            if (c->refs[j].p.p.frame_hdr == refhdr) break;
+        if (j < hdr->refidx[i]) continue;
         const int qdiff = abs(refhdr->quant.yac - qidx);
         const int ref_poc = refhdr->frame_offset;
         const int res_log2 = ulog2(refhdr->width * refhdr->height);
