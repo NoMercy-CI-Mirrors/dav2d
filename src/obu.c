@@ -1334,6 +1334,9 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
         }
     }
 
+    for (int i = 0; i < 7; i++)
+        hdr->gmv.m[i] = dav2d_default_wm_params;
+
     int explicit_ref_frame_map;
     if (IS_INTER_OR_SWITCH(hdr)) {
         explicit_ref_frame_map = obu_type == DAV2D_OBU_BRIDGE ? 0 :
@@ -2164,9 +2167,6 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
            hdr->reduced_txtp_set,
            (gb->ptr - init_ptr) * 8 - gb->bits_left);
 #endif
-
-    for (int i = 0; i < 7; i++)
-        hdr->gmv.m[i] = dav2d_default_wm_params;
 
     if (IS_INTER_OR_SWITCH(hdr)) {
         if (seqhdr->global_motion && dav2d_get_bit(gb)) {
