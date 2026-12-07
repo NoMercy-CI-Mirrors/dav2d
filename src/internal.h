@@ -278,6 +278,8 @@ struct Dav2dFrameContext {
     struct Dav2dTileGroup *tile;
     unsigned entropyref_mask;
     int n_tile_data_alloc;
+    // -1 for TIP output frames (no tile data), so that frame threading can
+    // test for a free frame slot with n_tile_data == 0
     int n_tile_data;
 
     // for scalable references

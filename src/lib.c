@@ -483,6 +483,21 @@ static int output_picture_ready(Dav2dContext *const c) {
     return progress == FRAME_ERROR || progress == UINT_MAX;
 }
 
+// Whether a frame can be submitted without waiting for a frame slot
+static int can_submit_frame(Dav2dContext *const c) {
+    if (c->n_fc == 1) return 0;
+
+    // parsing an OBU queues at most the new picture and all refs
+    int queued = c->dpb_in - c->dpb_out;
+    if (queued < 0) queued += c->dpb_sz;
+    if (queued + 1 + DAV2D_NUM_REF_FRAMES >= c->dpb_sz) return 0;
+
+    pthread_mutex_lock(&c->task_thread.lock);
+    const int slot_free = !c->fc[c->frame_thread.next].n_tile_data;
+    pthread_mutex_unlock(&c->task_thread.lock);
+    return slot_free;
+}
+
 static int gen_picture(Dav2dContext *const c) {
     Dav2dData *const in = &c->in;
 
@@ -492,7 +507,7 @@ static int gen_picture(Dav2dContext *const c) {
         return res;
     }
 
-    if (output_picture_ready(c))
+    if (output_picture_ready(c) && !can_submit_frame(c))
         return 0;
 
     while (in->sz > 0) {
@@ -508,9 +523,12 @@ static int gen_picture(Dav2dContext *const c) {
         if (output_picture_ready(c)) {
             // whether a picture is ready at this point depends on timing if
             // using frame threading, so report the error on the next call
-            if (res < 0)
+            if (res < 0) {
                 c->cached_error = (int) res;
-            break;
+                break;
+            }
+            if (!can_submit_frame(c))
+                break;
         }
         if (res < 0)
             return (int)res;
@@ -547,8 +565,12 @@ int dav2d_get_picture(Dav2dContext *const c, Dav2dPicture *const out) {
     if (res < 0)
         return res;
 
-    if (c->drain && !c->in.data)
-        dav2d_queue_flush(c);
+    if (!c->in.data) {
+        if (c->drain)
+            dav2d_queue_flush(c);
+        else if (!c->cached_error && can_submit_frame(c))
+            return DAV2D_ERR(EAGAIN);
+    }
 
     return output_image(c, out);
 }
