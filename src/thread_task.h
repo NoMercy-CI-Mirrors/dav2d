@@ -35,6 +35,20 @@
 #define FRAME_ERROR (UINT_MAX - 1)
 #define TILE_ERROR (INT_MAX - 1)
 
+static inline unsigned dav2d_task_seq_add(const unsigned seq, const unsigned n) {
+    return (seq + n) & 0x7fffffff;
+}
+
+// assumes the task scheduling lock is already taken
+static inline void dav2d_task_advance_first(Dav2dContext *const c) {
+    struct TaskThreadData *const ttd = &c->task_thread;
+    if (++ttd->first == c->n_fc)
+        ttd->first = 0;
+    ttd->first_seq = dav2d_task_seq_add(ttd->first_seq, 1);
+    if (ttd->cur && ttd->cur < c->n_fc)
+        ttd->cur--;
+}
+
 int dav2d_task_create_tile_sbrow(Dav2dFrameContext *f);
 // assumes the task scheduling lock is already taken
 void dav2d_task_frame_init(Dav2dFrameContext *f);

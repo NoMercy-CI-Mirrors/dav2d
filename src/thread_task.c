@@ -307,8 +307,8 @@ void dav2d_task_frame_init(Dav2dFrameContext *const f) {
     f->task_thread.task_cur_prev = NULL;
     const unsigned first = ttd->first;
     const unsigned idx = (unsigned)(f - c->fc);
-    f->task_thread.seq = (ttd->first_seq +
-                          (idx >= first ? idx - first : idx + c->n_fc - first)) & 0x7fffffff;
+    f->task_thread.seq = dav2d_task_seq_add(ttd->first_seq,
+                                            idx >= first ? idx - first : idx + c->n_fc - first);
     // schedule init task, which will schedule the remaining tasks
     Dav2dTask *const t = &f->task_thread.init_task;
     t->type = DAV2D_TASK_TYPE_INIT;

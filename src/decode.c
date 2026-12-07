@@ -5600,13 +5600,7 @@ int dav2d_submit_frame(Dav2dContext *const c) {
             pthread_cond_wait(&f->task_thread.cond,
                               &c->task_thread.lock);
         if (f->frame_thread.scheduled) {
-            if (c->task_thread.first + 1U < c->n_fc)
-                c->task_thread.first++;
-            else
-                c->task_thread.first = 0;
-            c->task_thread.first_seq = (c->task_thread.first_seq + 1) & 0x7fffffff;
-            if (c->task_thread.cur && c->task_thread.cur < c->n_fc)
-                c->task_thread.cur--;
+            dav2d_task_advance_first(c);
         }
         f->frame_thread.scheduled = 1;
         // FIXME forward error code for frame to dpb->res
