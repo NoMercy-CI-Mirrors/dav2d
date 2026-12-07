@@ -5684,7 +5684,7 @@ int dav2d_submit_frame(Dav2dContext *const c) {
 
     int ref_coded_width[7];
     if (IS_INTER_OR_SWITCH(f->frame_hdr)) {
-        for (int i = 0; i < 7; i++) {
+        for (int i = 0; i < f->frame_hdr->n_ref_frames; i++) {
             const int refidx = f->frame_hdr->refidx[i];
             if (!c->refs[refidx].p.p.data[0] ||
                 f->frame_hdr->width * 2 < c->refs[refidx].p.p.p.w ||
@@ -5871,7 +5871,7 @@ int dav2d_submit_frame(Dav2dContext *const c) {
             memset(f->refpoc, 0, sizeof(f->refpoc));
         }
         if (f->frame_hdr->use_ref_frame_mvs) {
-            for (int i = 0; i < 7; i++) {
+            for (int i = 0; i < f->frame_hdr->n_ref_frames; i++) {
                 const int refidx = f->frame_hdr->refidx[i];
                 if (c->refs[refidx].refmvs != NULL &&
                     ref_coded_width[i] == f->frame_hdr->width &&

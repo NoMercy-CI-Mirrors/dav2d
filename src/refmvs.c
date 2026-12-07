@@ -2426,7 +2426,7 @@ int dav2d_refmvs_init_frame(refmvs_frame *const rf,
                 if (rf->n_mfmvs == mfmv_lim) break;
             }
         }
-        for (int n = 0; n < 7; n++)
+        for (int n = 0; n < frm_hdr->n_ref_frames; n++)
             if (rp_ref[n] && (ref_done[n][0] || ref_done[n][1]))
                 rf->mfmv_mask |= 1 << n;
 

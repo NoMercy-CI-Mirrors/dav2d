@@ -919,10 +919,11 @@ static int get_ref_frames(Dav2dContext *const c, const int have_resolution) {
         }
     }
 
-    for (int n = 0; n < 7; n++)
-        hdr->refidx[n] = sort_idx[n < n_refs ? n : 0];
+    const int n_total = imin(7, n_refs);
+    for (int n = 0; n < n_total; n++)
+        hdr->refidx[n] = sort_idx[n];
 
-    return imin(7, n_refs);
+    return n_total;
 }
 
 static void find_tip_ref_frames(const Dav2dContext *const c,
@@ -1368,11 +1369,10 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
         }
         hdr->has_bothside_refs = hdr->has_future_refs && hdr->has_past_refs;
 #if DEBUG_FRAME_HDR
-        printf("HDR: post-refs[explicit:%d,refs:%d,%d,%d,%d,%d,%d,%d]: off=%td\n",
-               explicit_ref_frame_map, hdr->refidx[0],
-               hdr->refidx[1], hdr->refidx[2], hdr->refidx[3],
-               hdr->refidx[4], hdr->refidx[5], hdr->refidx[6],
-               (gb->ptr - init_ptr) * 8 - gb->bits_left);
+        printf("HDR: post-refs[explicit:%d,refs:", explicit_ref_frame_map);
+        for (int n = 0; n < hdr->n_ref_frames; n++)
+            printf(n ? ",%d" : "%d", hdr->refidx[n]);
+        printf("]: off=%td\n", (gb->ptr - init_ptr) * 8 - gb->bits_left);
 #endif
     }
 
@@ -1389,10 +1389,10 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
             hdr->n_ref_frames = get_ref_frames(c, 1);
             if (!hdr->n_ref_frames) goto error;
 #if DEBUG_FRAME_HDR
-            printf("HDR: post-refs2[refs:%d,%d,%d,%d,%d,%d,%d]: off=%td\n",
-                   hdr->refidx[0], hdr->refidx[1], hdr->refidx[2], hdr->refidx[3],
-                   hdr->refidx[4], hdr->refidx[5], hdr->refidx[6],
-                   (gb->ptr - init_ptr) * 8 - gb->bits_left);
+            printf("HDR: post-refs2[refs:");
+            for (int n = 0; n < hdr->n_ref_frames; n++)
+                printf(n ? ",%d" : "%d", hdr->refidx[n]);
+            printf("]: off=%td\n", (gb->ptr - init_ptr) * 8 - gb->bits_left);
 #endif
         }
         for (int n = 0; n < hdr->n_ref_frames; n++)
