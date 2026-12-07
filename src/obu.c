@@ -1153,7 +1153,7 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
     if (hdr->show_existing_frame) {
         hdr->existing_frame_idx = dav2d_get_bits0(gb, seqhdr->ref_frames_log2);
         if (hdr->existing_frame_idx >= seqhdr->ref_frames ||
-            !c->refs[hdr->existing_frame_idx].p.p.data[0])
+            !c->refs[hdr->existing_frame_idx].p.p.frame_hdr)
         {
             goto error;
         }
@@ -1356,7 +1356,7 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
         if (!hdr->n_ref_frames) goto error;
         const unsigned poc = hdr->frame_offset;
         for (int n = 0; n < hdr->n_ref_frames; n++) {
-            if (!c->refs[hdr->refidx[n]].p.p.data[0]) goto error;
+            if (!c->refs[hdr->refidx[n]].p.p.frame_hdr) goto error;
             const int pocdiff =
                 get_poc_diff(seqhdr->order_hint_n_bits, poc,
                              c->refs[hdr->refidx[n]].p.p.frame_hdr->frame_offset);
