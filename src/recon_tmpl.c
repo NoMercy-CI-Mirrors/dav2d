@@ -3564,7 +3564,9 @@ int bytefn(dav2d_recon_b)(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                     f->cur.p.p.layout == DAV2D_PIXEL_LAYOUT_I400 ? 0 :
                     DAV2D_PIXEL_LAYOUT_I444 - f->cur.p.p.layout;
                 const ptrdiff_t mask_stride =
-                    imin(dav2d_block_dimensions[b->bs][0] * 4 >> f->ss_hor, 64);
+                    f->frame_hdr->segmentation.lossless[b->seg_id] ?
+                        bw4 * 4 >> f->ss_hor :
+                        imin(dav2d_block_dimensions[b->bs][0] * 4 >> f->ss_hor, 64);
                 uint8_t *const seg_mask = imin(bw4, bh4) < 16 ? t->scratch.seg_mask :
                     &t->scratch.seg_mask[((t->by >> f->ss_ver) & 15) * 4 * mask_stride +
                                          ((t->bx >> f->ss_hor) & 15) * 4];
