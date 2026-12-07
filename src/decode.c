@@ -1997,7 +1997,7 @@ static int decode_b(Dav2dTaskContext *const t, DB_ONLY(const int depth)
     }
 
     // cdef index
-    if (f->frame_hdr->cdef.enabled &&
+    if (has_luma && f->frame_hdr->cdef.enabled &&
         (!skip_txfm || f->frame_hdr->cdef.on_skiptx))
     {
         const int idx = ((t->bx & 0x30) >> 4) + ((t->by & 0x30) >> 2);
