@@ -2351,7 +2351,7 @@ int dav2d_refmvs_init_frame(refmvs_frame *const rf,
                     abs_closest_ref(ref2ref[ref1], ref2cur[ref1], refcnt[ref1], 0) : 0xff;
                 const unsigned acr2 = rp_ref[ref2] ?
                     abs_closest_ref(ref2ref[ref2], ref2cur[ref2], refcnt[ref2], 1) : 0xff;
-                order = acr1 < acr2;
+                order = acr1 <= acr2;
             }
             if (order && !ref_done[ref1][1]) {
                 assert(ref1 >= 0);
