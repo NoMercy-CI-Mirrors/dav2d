@@ -254,13 +254,14 @@ void bytefn(dav2d_cdef_slice)(Dav2dTaskContext *const tc,
                 if (bx + 2 >= f->bw) edges &= ~CDEF_HAVE_RIGHT;
 
                 // check if this 8x8 block had any coded coefficients; if not,
-                // go to the next block
+                // go to the next block. A block with any lossless luma isn't
+                // filtered in any plane.
                 const unsigned bx_mask = 3 << (bx & 14);
                 const int y_lossless = (y_ll_mask[0][0] | y_ll_mask[1][0]) & bx_mask;
                 const unsigned uvbx_mask = (3 >> ss_hor) << ((bx & 14) >> ss_hor);
                 const int uv_lossless =
                     (uv_ll_mask[0][0] | uv_ll_mask[!ss_ver][0]) & uvbx_mask;
-                if (!(noskip_mask & bx_mask) || (y_lossless && uv_lossless)) {
+                if (y_lossless | !(noskip_mask & bx_mask)) {
                     prev_flag = 0;
                     goto next_b;
                 }
@@ -302,11 +303,11 @@ void bytefn(dav2d_cdef_slice)(Dav2dTaskContext *const tc,
                 }
                 if (y_pri_lvl) {
                     const int adj_y_pri_lvl = adjust_strength(y_pri_lvl, variance);
-                    if ((adj_y_pri_lvl || y_sec_lvl) && !y_lossless)
+                    if (adj_y_pri_lvl | y_sec_lvl)
                         dsp->cdef.fb[0](bptrs[0], f->cur.p.stride[0], lr_bak[bit][0],
                                         top, bot, adj_y_pri_lvl, y_sec_lvl,
                                         dir, damping, edges HIGHBD_CALL_SUFFIX);
-                } else if (y_sec_lvl && !y_lossless)
+                } else if (y_sec_lvl)
                     dsp->cdef.fb[0](bptrs[0], f->cur.p.stride[0], lr_bak[bit][0],
                                     top, bot, 0, y_sec_lvl, 0, damping,
                                     edges HIGHBD_CALL_SUFFIX);
