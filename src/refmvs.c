@@ -2406,7 +2406,7 @@ int dav2d_refmvs_init_frame(refmvs_frame *const rf,
             }
         }
         mfmv_lim = rf->seq_hdr->reduced_ref_frame_mvs_mode ? 1 : 4;
-        if (rf->n_mfmvs < mfmv_lim) for (int n = topo_cnt - 1; n >= 0; n--) {
+        if (rf->n_mfmvs < mfmv_lim) for (int n = topo_cnt - 1; n > 0; n--) {
             const int ref = topo_order[n];
             const int dir = rf->pocdiff[ref] > 0;
             if (!ref_done[ref][dir]) {
