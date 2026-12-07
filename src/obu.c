@@ -1428,7 +1428,7 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
                 if (seqhdr->tip_hole_fill)
                     hdr->tip.hole_fill = dav2d_get_bit(gb);
                 if (!hdr->has_bothside_refs || !seqhdr->tip_refine_mv ||
-                    (!seqhdr->opfl_refine && !seqhdr->refine_mv))
+                    (!hdr->opfl_refine_type && !seqhdr->refine_mv))
                 {
                     hdr->tip.global_wtd_idx = dav2d_get_bits(gb, 3);
                 }
