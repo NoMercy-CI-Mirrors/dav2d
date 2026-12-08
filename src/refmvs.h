@@ -260,7 +260,7 @@ int dav2d_refmvs_init_frame(refmvs_frame *rf,
                             const int ref_poc[7],
                             refmvs_temporal_block *rp,
                             const int ref_ref_poc[7][7],
-                            const uint8_t refcnt[7],
+                            const uint8_t refcnt[7], unsigned inter_mask,
                             /*const*/ refmvs_temporal_block *const rp_ref[7],
                             int have_threading, int have_frame_threading);
 

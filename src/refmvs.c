@@ -2120,6 +2120,7 @@ int dav2d_refmvs_init_frame(refmvs_frame *const rf,
                             refmvs_temporal_block *const rp,
                             const int ref_ref_poc[7][7],
                             const uint8_t refcnt[7],
+                            const unsigned inter_mask,
                             /*const*/ refmvs_temporal_block *const rp_ref[7],
                             const int have_threading,
                             const int have_frame_threading)
@@ -2220,7 +2221,8 @@ int dav2d_refmvs_init_frame(refmvs_frame *const rf,
             int m;
             for (m = 0; m < frm_hdr->n_ref_frames; m++)
                 if (ref_ref_poc[i][n] == ref_poc[m] && !is_overlay[m]) break;
-            refref2curref_idx[i][n] = m == frm_hdr->n_ref_frames ? -1 : m;
+            refref2curref_idx[i][n] =
+                m == frm_hdr->n_ref_frames || !(inter_mask & (1 << i)) ? -1 : m;
         }
     }
     rf->high_priority_tmvp_mask = 0;

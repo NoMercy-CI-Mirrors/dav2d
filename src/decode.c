@@ -5308,10 +5308,15 @@ int dav2d_decode_frame_init(Dav2dFrameContext *const f) {
 
     // init ref mvs
     if (IS_INTER_OR_SWITCH(f->frame_hdr) || f->frame_hdr->allow_intrabc) {
+        unsigned inter_mask = 0;
+        for (int i = 0; i < f->frame_hdr->n_ref_frames; i++)
+            if (f->refp[i].p.frame_hdr->frame_type == DAV2D_FRAME_TYPE_INTER)
+                inter_mask |= 1 << i;
         const int ret =
             dav2d_refmvs_init_frame(&f->rf, f->seq_hdr, f->frame_hdr,
                                     f->refpoc, f->mvs, f->refrefpoc, f->refcnt,
-                                    f->ref_mvs, f->c->n_tc > 1, f->c->n_fc > 1);
+                                    inter_mask, f->ref_mvs,
+                                    f->c->n_tc > 1, f->c->n_fc > 1);
         if (ret < 0) return ret;
     }
 
