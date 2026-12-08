@@ -2651,7 +2651,8 @@ static void parse_multi_frame_hdr(Dav2dMultiFrameHeader *const hdr, GetBits *con
     }
 #if DEBUG_MULTI_FRAME_HDR
     printf("MULTIFRAMEHDR: post-segmentation[%d,ext:%d,allow_change:%d]: off=%td\n",
-           hdr->seg.present, hdr->seg.ext, hdr->seg.allow_change,
+           hdr->segmentation.present, hdr->segmentation.ext,
+           hdr->segmentation.allow_change,
            (gb->ptr - init_ptr) * 8 - gb->bits_left);
 #endif
 }

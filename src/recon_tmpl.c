@@ -812,7 +812,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
             }
             *level = tok;
             DEBUG_CF_printf("%*sPost-tok[pos=%d,ctx=%d|%d|%d,plane=%s,%d]: r=%d\n",
-                            depth, "", i, sz_ctx, ctx, tok < 3 ? -1 : hr_ctx,
+                            depth, "", i, sz_ctx, ctx, tok < 3 ? -1 : (int) hr_ctx,
                             chroma ? "uv" : "y", tok, ts->msac.rng);
         }
 
@@ -968,7 +968,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                 ph_state += -tok & 0x10001; \
             DEBUG_CF_printf("%*sPost-tok[pos=%d,ctx=%d|%d|%d|%d,freq=%s,plane=%s,%d]: r=%d\n", \
                             depth, "", i, t_dim->ctx, ctx, tcq, \
-                            tok < lim || !hi_cdf ? -1 : hr_ctx, \
+                            tok < lim || !hi_cdf ? -1 : (int) hr_ctx, \
                             lim == 5 ? "lo" : "hi", \
                             chroma ? "uv" : "y", tok, ts->msac.rng); \
             tcq_state = tcq_next_state(tcq_state, tok); \
@@ -996,7 +996,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
             } \
             DEBUG_CF_printf("%*sPost-dc_tok[pos=0,ctx=%d|%d|%d|%d,freq=%s,plane=%s,%d]: r=%d\n", \
                             depth, "", t_dim->ctx, ctx, tcq, \
-                            dc_tok < lim || !hi_cdf ? -1 : hr_ctx, \
+                            dc_tok < lim || !hi_cdf ? -1 : (int) hr_ctx, \
                             lim == 5 ? "lo" : "hi", chroma ? "uv" : "y", \
                             dc_tok, ts->msac.rng); \
             tcq_state = tcq_enabled * INT32_MIN; \
