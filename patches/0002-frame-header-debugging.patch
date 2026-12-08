@@ -4,12 +4,12 @@ Date: Fri, 23 Jan 2026 09:07:44 -0500
 Subject: [PATCH 2/5] Frame header debugging.
 
 ---
- av2/decoder/decodeframe.c | 232 +++++++++++++++++++++++++++++++++++++-
+ av2/decoder/decodeframe.c | 234 +++++++++++++++++++++++++++++++++++++-
  av2/decoder/obu_ci.c      |  51 ++++++++-
  av2/decoder/obu_fgm.c     |  48 +++++++-
  av2/decoder/obu_qm.c      |   7 ++
  avm/debug.h               |   2 +
- 5 files changed, 333 insertions(+), 7 deletions(-)
+ 5 files changed, 335 insertions(+), 7 deletions(-)
 
 diff --git a/av2/decoder/decodeframe.c b/av2/decoder/decodeframe.c
 index 50ed4cd08..a9319a73b 100644
@@ -86,7 +86,7 @@ index 50ed4cd08..a9319a73b 100644
      read_seg_syntax_info(&mfh_param->mfh_seg_params, rb);
    }
 +#if DEBUG_MULTI_FRAME_HDR
-+  printf("MULTIFRAMEHDR: post-segmentation[%d,ext:%d,allow_change:%d]: off=%td\n",
++  printf("MULTIFRAMEHDR: post-segmentation[%d,ext:%d,allow_change:%d]: off=%d\n",
 +         mfh_param->mfh_seg_info_present_flag, mfh_param->mfh_ext_seg_flag,
 +         mfh_param->mfh_seg_params.allow_seg_info_change, rb->bit_offset);
 +#endif
@@ -104,20 +104,21 @@ index 50ed4cd08..a9319a73b 100644
    mfh_param->mfh_mlayer_id = cm->mlayer_id;
    mfh_param->mfh_tlayer_id = cm->tlayer_id;
    mfh_param->mfh_frame_width = cm->seq_params.max_frame_width;
-@@ -6611,6 +6644,12 @@ uint32_t av2_read_multi_frame_header(AV2_COMMON *cm,
+@@ -6611,6 +6644,13 @@ uint32_t av2_read_multi_frame_header(AV2_COMMON *cm,
                          &mfh_param->mfh_frame_width,
                          &mfh_param->mfh_frame_height);
    }
 +#if DEBUG_MULTI_FRAME_HDR
 +  printf("MULTIFRAMEHDR: post-size[%d,w:%d,h:%d]: off=%d\n",
 +         mfh_param->mfh_frame_size_present_flag,
-+         mfh_param->mfh_frame_width_bits_minus1 + 1,
-+         mfh_param->mfh_frame_height_bits_minus1 + 1, rb->bit_offset);
++         mfh_param->mfh_frame_size_present_flag ? mfh_param->mfh_frame_width : 0,
++         mfh_param->mfh_frame_size_present_flag ? mfh_param->mfh_frame_height : 0,
++         rb->bit_offset);
 +#endif
    mfh_param->mfh_deblocking_filter_update_flag = avm_rb_read_bit(rb);
    if (mfh_param->mfh_deblocking_filter_update_flag) {
      for (int i = 0; i < 4; i++) {
-@@ -6621,6 +6660,14 @@ uint32_t av2_read_multi_frame_header(AV2_COMMON *cm,
+@@ -6621,6 +6661,14 @@ uint32_t av2_read_multi_frame_header(AV2_COMMON *cm,
        mfh_param->mfh_apply_deblocking_filter[i] = 0;
      }
    }
@@ -132,7 +133,7 @@ index 50ed4cd08..a9319a73b 100644
  
    read_multi_frame_header_seg_info(mfh_param, rb);
  
-@@ -6634,7 +6681,11 @@ static void read_global_motion_params(WarpedMotionParams *params,
+@@ -6634,7 +6682,11 @@ static void read_global_motion_params(WarpedMotionParams *params,
  
                                        const struct scale_factors *sf,
  
@@ -145,7 +146,7 @@ index 50ed4cd08..a9319a73b 100644
    const int precision_loss = get_gm_precision_loss(precision);
    (void)precision_loss;
    TransformationType type = avm_rb_read_bit(rb);
-@@ -6693,6 +6744,14 @@ static void read_global_motion_params(WarpedMotionParams *params,
+@@ -6693,6 +6745,14 @@ static void read_global_motion_params(WarpedMotionParams *params,
                         trans_dec_factor;
    }
  
@@ -160,7 +161,7 @@ index 50ed4cd08..a9319a73b 100644
    if (params->wmtype <= AFFINE) {
      av2_reduce_warp_model(params);
      av2_get_shear_params(params
-@@ -6782,7 +6841,11 @@ static AVM_INLINE void read_global_motion(AV2_COMMON *cm,
+@@ -6782,7 +6842,11 @@ static AVM_INLINE void read_global_motion(AV2_COMMON *cm,
  
                                get_ref_scale_factors_const(cm, frame),
  
@@ -173,7 +174,7 @@ index 50ed4cd08..a9319a73b 100644
  
      // TODO(sarahparker, debargha): The logic in the commented out code below
      // does not work currently and causes mismatches when resize is on. Fix it
-@@ -7044,6 +7107,14 @@ static INLINE void read_intrabc_params(AV2_COMMON *const cm,
+@@ -7044,6 +7108,14 @@ static INLINE void read_intrabc_params(AV2_COMMON *const cm,
      }
      read_frame_max_bvp_drl_bits(cm, rb);
    }
@@ -188,7 +189,7 @@ index 50ed4cd08..a9319a73b 100644
  }
  static INLINE void read_screen_content_params(AV2_COMMON *const cm,
                                                struct avm_read_bit_buffer *rb) {
-@@ -7066,6 +7137,12 @@ static INLINE void read_screen_content_params(AV2_COMMON *const cm,
+@@ -7066,6 +7138,12 @@ static INLINE void read_screen_content_params(AV2_COMMON *const cm,
    } else {
      features->cur_frame_force_integer_mv = 0;
    }
@@ -201,7 +202,7 @@ index 50ed4cd08..a9319a73b 100644
  }
  
  static void set_primary_ref_frame_and_ctx(AV2Decoder *pbi) {
-@@ -7425,6 +7502,10 @@ static int read_show_existing_frame(AV2Decoder *pbi, bool is_regular_obu,
+@@ -7425,6 +7503,10 @@ static int read_show_existing_frame(AV2Decoder *pbi, bool is_regular_obu,
    // assign_frame_buffer_p()!
    assert(IMPLIES(cm->derive_sef_order_hint,
                   !cm->cur_frame->raw_frame_buffer.data));
@@ -212,7 +213,7 @@ index 50ed4cd08..a9319a73b 100644
  
    FrameHash raw_frame_hash = cm->cur_frame->raw_frame_hash;
    FrameHash grain_frame_hash = cm->cur_frame->grain_frame_hash;
-@@ -8181,6 +8262,11 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -8181,6 +8263,11 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
  
    int seq_header_id_for_frame_header = setup_sequence_header_id(cm, rb);
    assert(seq_header_id_for_frame_header >= 0);
@@ -224,7 +225,7 @@ index 50ed4cd08..a9319a73b 100644
  
    handle_sequence_header(pbi, obu_type, obu_xlayer_id,
                           seq_header_id_for_frame_header);
-@@ -8365,6 +8451,11 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -8365,6 +8452,11 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
      cm->cur_frame->immediate_output_picture = cm->immediate_output_picture;
      cm->cur_frame->implicit_output_picture = cm->implicit_output_picture;
      cm->cur_frame->frame_output_done = 0;
@@ -236,7 +237,7 @@ index 50ed4cd08..a9319a73b 100644
    }
    av2_set_frame_sb_size(cm, cm->seq_params.sb_size);
  
-@@ -8512,6 +8603,12 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -8512,6 +8604,12 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
          }
        }
      }
@@ -249,7 +250,7 @@ index 50ed4cd08..a9319a73b 100644
    }
  
    if (obu_type == OBU_CLOSED_LOOP_KEY || obu_type == OBU_OPEN_LOOP_KEY) {
-@@ -8636,6 +8733,10 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -8636,6 +8734,10 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
        }
      }
    }
@@ -260,7 +261,7 @@ index 50ed4cd08..a9319a73b 100644
  
    if (cm->immediate_output_picture == 0 &&
        current_frame->refresh_frame_flags == 0) {
-@@ -8815,6 +8916,12 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -8815,6 +8917,12 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
            cm->remapped_ref_idx[i] = ref;
          }
        }
@@ -273,7 +274,7 @@ index 50ed4cd08..a9319a73b 100644
        if (!frame_is_sframe(cm) && frame_size_override_flag &&
            !cm->bridge_frame_info.is_bridge_frame) {
          setup_frame_size_with_refs(cm, explicit_ref_frame_map, rb);
-@@ -8826,6 +8933,12 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -8826,6 +8934,12 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
        if (!explicit_ref_frame_map) {
          av2_get_ref_frames(cm, current_frame->display_order_hint, 1, 0,
                             cm->ref_frame_map_pairs);
@@ -286,7 +287,7 @@ index 50ed4cd08..a9319a73b 100644
  
          // Note: The following if block implements bitstream constraint checks
          // for consistent reference frame mapping when (embedded or temporal)
-@@ -9078,6 +9191,11 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -9078,6 +9192,11 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
          cm->tmvp_sample_step = 1;
          cm->tmvp_sample_stepl2 = 0;
        }
@@ -298,7 +299,7 @@ index 50ed4cd08..a9319a73b 100644
  
        cm->tip_global_motion.as_int = 0;
        cm->tip_interp_filter = MULTITAP_SHARP;
-@@ -9136,6 +9254,16 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -9136,6 +9255,16 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
              !cm->bridge_frame_info.is_bridge_frame)
            read_frame_opfl_refine_type(cm, rb);
        }
@@ -315,7 +316,7 @@ index 50ed4cd08..a9319a73b 100644
  
        if (features->tip_frame_mode != TIP_FRAME_AS_OUTPUT &&
            !cm->bridge_frame_info.is_bridge_frame &&
-@@ -9181,6 +9309,12 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -9181,6 +9310,12 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
            features->enabled_motion_modes =
                cm->seq_params.seq_enabled_motion_modes;
          }
@@ -328,7 +329,7 @@ index 50ed4cd08..a9319a73b 100644
        }
      }
  
-@@ -9358,6 +9492,10 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -9358,6 +9493,10 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
      } else {
        features->disable_cdf_update = 1;
      }
@@ -339,7 +340,7 @@ index 50ed4cd08..a9319a73b 100644
  
      read_tile_info(pbi, rb);
      if (!av2_is_min_tile_width_satisfied(cm)) {
-@@ -9370,6 +9508,16 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -9370,6 +9509,16 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
      cm->cur_frame->base_qindex = quant_params->base_qindex;
      cm->cur_frame->u_ac_delta_q = quant_params->u_ac_delta_q;
      cm->cur_frame->v_ac_delta_q = quant_params->v_ac_delta_q;
@@ -356,7 +357,7 @@ index 50ed4cd08..a9319a73b 100644
  
      set_primary_ref_frame_and_ctx(pbi);
  
-@@ -9387,6 +9535,11 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -9387,6 +9536,11 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
      }
  
      setup_segmentation(cm, rb);
@@ -368,7 +369,7 @@ index 50ed4cd08..a9319a73b 100644
  
      setup_qm_params(pbi, quant_params, cm->seg.enabled, av2_num_planes(cm), rb);
      cm->delta_q_info.delta_q_res = 1;
-@@ -9396,6 +9549,11 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -9396,6 +9550,11 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
        xd->current_base_qindex = quant_params->base_qindex;
        cm->delta_q_info.delta_q_res = 1 << avm_rb_read_literal(rb, 2);
      }
@@ -380,7 +381,7 @@ index 50ed4cd08..a9319a73b 100644
  
      xd->cur_frame_force_integer_mv = features->cur_frame_force_integer_mv;
      features->has_lossless_segment = 0;
-@@ -9456,6 +9614,11 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -9456,6 +9615,11 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
        features->allow_parity_hiding = false;
      else
        features->allow_parity_hiding = avm_rb_read_bit(rb);
@@ -392,7 +393,7 @@ index 50ed4cd08..a9319a73b 100644
  
      setup_segmentation_dequant(pbi, xd);
  
-@@ -9496,29 +9659,76 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -9496,29 +9660,77 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
        cm->cur_frame->base_qindex = cm->quant_params.base_qindex;
        cm->cur_frame->u_ac_delta_q = cm->quant_params.u_ac_delta_q;
        cm->cur_frame->v_ac_delta_q = cm->quant_params.v_ac_delta_q;
@@ -420,7 +421,8 @@ index 50ed4cd08..a9319a73b 100644
 +           cm->lf.delta_q_u, cm->lf.delta_q_v, rb->bit_offset);
 +  else
 +    printf("HDR: post-tip_deblock[lfsubpu:%d,apply:%d]: off=%u\n",
-+           cm->features.allow_lf_sub_pu, cm->lf.apply_deblocking_filter_tip,
++           cm->features.allow_lf_sub_pu,
++           cm->features.allow_lf_sub_pu && cm->lf.apply_deblocking_filter_tip,
 +           rb->bit_offset);
 +#endif
  
@@ -469,7 +471,7 @@ index 50ed4cd08..a9319a73b 100644
    }
    if (features->tip_frame_mode == TIP_FRAME_AS_OUTPUT) {
      if (cm->seq_params.enable_lf_sub_pu && cm->features.allow_lf_sub_pu &&
-@@ -9555,6 +9765,16 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -9555,6 +9767,16 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
    features->enable_imp_msk_bld = seq_params->enable_imp_msk_bld;
  
    features->reduced_tx_set_used = avm_rb_read_literal(rb, 2);
@@ -478,7 +480,7 @@ index 50ed4cd08..a9319a73b 100644
 +         features->tx_mode,
 +         current_frame->reference_mode >> 1,
 +         current_frame->skip_mode_info.skip_mode_flag,
-+         features->enable_bawp,
++         features->enable_bawp && !frame_is_sframe(cm),
 +         features->allow_warpmv_mode,
 +         features->reduced_tx_set_used,
 +         rb->bit_offset);
@@ -486,7 +488,7 @@ index 50ed4cd08..a9319a73b 100644
  
    if (features->allow_ref_frame_mvs && !frame_might_allow_ref_frame_mvs(cm)) {
      avm_internal_error(&cm->error, AVM_CODEC_CORRUPT_FRAME,
-@@ -9566,7 +9786,13 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
+@@ -9566,7 +9788,13 @@ static int read_uncompressed_header(AV2Decoder *pbi, OBU_TYPE obu_type,
                         "Frame wrongly requests TIP mode");
    }
  
