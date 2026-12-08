@@ -6,15 +6,15 @@ Subject: [PATCH 4/5] Print Intra Prediction, DQ coeffs and inverse transform
 ---
  av2/common/idct.c         |  19 +++-
  av2/common/idct.h         |   7 +-
- av2/common/reconintra.c   | 189 ++++++++++++++++++++++++++++++++++++--
+ av2/common/reconintra.c   | 191 ++++++++++++++++++++++++++++++++++++--
  av2/common/reconintra.h   |   3 +-
- av2/common/tip.c          |  22 +++
- av2/decoder/decodeframe.c |  52 +++++++++-
+ av2/common/tip.c          |  24 +++++
+ av2/decoder/decodeframe.c |  86 +++++++++++++++--
  av2/encoder/encodemb.c    |  10 +-
  av2/encoder/tpl_model.c   |   2 +-
  av2/encoder/tx_search.c   |   8 +-
  avm/debug.h               |  49 ++++++++++
- 10 files changed, 337 insertions(+), 24 deletions(-)
+ 10 files changed, 370 insertions(+), 29 deletions(-)
 
 diff --git a/av2/common/idct.c b/av2/common/idct.c
 index 9af694416..699c7c3b2 100644
@@ -123,7 +123,7 @@ index be6528d67..b40226d39 100644
  }
  
 -void av2_build_intra_predictors_high(
-+void av2_build_intra_predictors_high(DB_ONLY(const AV2_COMMON *cm)
++void av2_build_intra_predictors_high(DB_ONLY(const AV2_COMMON *cm, int row_off, int col_off)
      const MACROBLOCKD *xd, const uint16_t *ref, int ref_stride, uint16_t *dst,
      int dst_stride, PREDICTION_MODE mode, int p_angle, int angle_delta,
      TX_SIZE tx_size, int disable_edge_filter, int n_top_px, int n_topright_px,
@@ -132,8 +132,8 @@ index be6528d67..b40226d39 100644
    uint16_t *const left_col_2nd = left_data_2nd + 32;
  
 +#if DEBUG_BLOCK_INFO
-+  const int mi_row = xd->mi_row;
-+  const int mi_col = xd->mi_col;
++  const int mi_row = xd->mi_row + (row_off << xd->plane[plane].subsampling_y);
++  const int mi_col = xd->mi_col + (col_off << xd->plane[plane].subsampling_x);
 +  const int hbd = !!(xd->bd - 8);
 +#endif
 +#if DEBUG_B_PIXELS
@@ -238,7 +238,7 @@ index be6528d67..b40226d39 100644
 +      break;
 +    default:
 +      assert(is_dr_mode);
-+      const int tl_filter = !disable_edge_filter && !mrl_index &&
++      const int tl_filter = apply_ibp && !disable_edge_filter && !mrl_index &&
 +        p_angle != 90 && p_angle != 180 && n_left_px > 0 && n_top_px > 0 &&
 +        txwpx + txhpx >= 24;
 +      const int ibp = apply_ibp && !mrl_index && !(angle_delta & 1);
@@ -265,7 +265,7 @@ index be6528d67..b40226d39 100644
 +        else if (tl_filter)
 +          print_t = 1;
 +      }
-+      if (xd->mi[0]->multi_line_mrl && tx_size != TX_4X4) {
++      if (xd->mi[0]->multi_line_mrl && mrl_index && tx_size != TX_4X4) {
 +        print_t2 = print_t;
 +        print_tl2 = print_tl;
 +        print_l2 = print_l;
@@ -367,12 +367,14 @@ index be6528d67..b40226d39 100644
  }
  
  // This function avoided the below operations in the original
-@@ -1707,6 +1876,12 @@ void av2_predict_intra_block(const AV2_COMMON *cm, const MACROBLOCKD *xd,
+@@ -1707,6 +1876,14 @@ void av2_predict_intra_block(const AV2_COMMON *cm, const MACROBLOCKD *xd,
          dst[r * dst_stride + c] = palette[map[(r + y) * wpx + c + x]];
        }
      }
 +#if DEBUG_B_PIXELS
-+    const int mi_row = xd->mi_row, mi_col = xd->mi_col, hbd = !!(xd->bd - 8);
++    const int mi_row = xd->mi_row + (row_off << xd->plane[plane].subsampling_y);
++    const int mi_col = xd->mi_col + (col_off << xd->plane[plane].subsampling_x);
++    const int hbd = !!(xd->bd - 8);
 +    if (BLOCK_TO_DEBUG) {
 +      hex_dump(dst, dst_stride, txwpx, txhpx, "y-pal-pred", hbd);
 +    }
@@ -380,7 +382,7 @@ index be6528d67..b40226d39 100644
      return;
    }
  
-@@ -1803,10 +1978,10 @@ void av2_predict_intra_block(const AV2_COMMON *cm, const MACROBLOCKD *xd,
+@@ -1803,10 +1980,10 @@ void av2_predict_intra_block(const AV2_COMMON *cm, const MACROBLOCKD *xd,
    const int is_sb_boundary =
        (mi_row % cm->mib_size == 0 && row_off == 0) ? 1 : 0;
  
@@ -389,7 +391,7 @@ index be6528d67..b40226d39 100644
      const int n_topright_px = have_top_right ? px_top_right : 0;
      const int n_bottomleft_px = have_bottom_left ? px_bottom_left : 0;
 -    av2_build_intra_predictors_high(
-+    av2_build_intra_predictors_high(DB_ONLY(cm)
++    av2_build_intra_predictors_high(DB_ONLY(cm, row_off, col_off)
          xd, ref, ref_stride, dst, dst_stride, mode, p_angle, angle_delta,
          tx_size, disable_edge_filter, have_top ? AVMMIN(txwpx, xr + txwpx) : 0,
          n_topright_px, have_left ? AVMMIN(txhpx, yd + txhpx) : 0,
@@ -410,7 +412,7 @@ index 4c03af11d..8593e253e 100644
  
  // Build Intra Predictors for mrl_index > 0 or = 0
 -void av2_build_intra_predictors_high(
-+void av2_build_intra_predictors_high(DB_ONLY(const AV2_COMMON *cm)
++void av2_build_intra_predictors_high(DB_ONLY(const AV2_COMMON *cm, int row_off, int col_off)
      const MACROBLOCKD *xd, const uint16_t *ref, int ref_stride, uint16_t *dst,
      int dst_stride, PREDICTION_MODE mode, int p_angle, int angle_delta,
      TX_SIZE tx_size, int disable_edge_filter, int n_top_px, int n_topright_px,
@@ -427,7 +429,7 @@ index caaaf46d9..8a062d790 100644
  // Percentage threshold of number of blocks with available motion
  // projection in a frame to allow TIP mode
  #define TIP_ENABLE_COUNT_THRESHOLD 60
-@@ -959,4 +961,24 @@ void av2_setup_tip_frame(AV2_COMMON *cm, MACROBLOCKD *xd, uint16_t **mc_buf,
+@@ -959,4 +961,26 @@ void av2_setup_tip_frame(AV2_COMMON *cm, MACROBLOCKD *xd, uint16_t **mc_buf,
    tip_setup_tip_frame_planes(cm, xd, 0, 0, mvs_rows, mvs_cols, mvs_cols, mc_buf,
                               tmp_conv_dst, calc_subpel_params_func,
                               copy_refined_mvs);
@@ -438,17 +440,19 @@ index caaaf46d9..8a062d790 100644
 +    const ptrdiff_t stride = src->strides[0];
 +    const int h = mvs_rows * 8, w = mvs_cols * 8;
 +    for (int y = 0; y < h; y += sbsz)
-+      for (int x = 0; x < w; x += sbsz)
-+        for (int y128 = y; y128 < AVMMIN(h, y + sbsz); y128 += 128)
-+          for (int x128 = x; x128 < AVMMIN(w, x + sbsz); x128 += 128)
-+            for (int yy = y128; yy < AVMMIN(h, y128 + 128); yy += 64)
-+              for (int xx = x128; xx < AVMMIN(w, x128 + 128); xx += 64) {
++      for (int x = 0; x < w; x += sbsz) {
++        const int sb_h = AVMMIN(h, y + sbsz), sb_w = AVMMIN(w, x + sbsz);
++        for (int y128 = y; y128 < sb_h; y128 += 128)
++          for (int x128 = x; x128 < sb_w; x128 += 128)
++            for (int yy = y128; yy < AVMMIN(sb_h, y128 + 128); yy += 64)
++              for (int xx = x128; xx < AVMMIN(sb_w, x128 + 128); xx += 64) {
 +                const int mi_row = yy / MI_SIZE, mi_col = xx / MI_SIZE;
 +                if (BLOCK_TO_DEBUG)
 +                  hex_dump(&src->buffers[0][yy * stride + xx], stride,
 +                           AVMMIN(w - xx, 64), AVMMIN(h - yy, 64),
 +                           "y-pred", !!(xd->bd - 8));
 +              }
++      }
 +  }
 +#endif
  }
@@ -456,14 +460,26 @@ diff --git a/av2/decoder/decodeframe.c b/av2/decoder/decodeframe.c
 index f37b10870..d8aa59120 100644
 --- a/av2/decoder/decodeframe.c
 +++ b/av2/decoder/decodeframe.c
-@@ -209,11 +209,29 @@ static AVM_INLINE void inverse_transform_block(DecoderCodingBlock *dcb,
+@@ -190,7 +190,8 @@ static REFERENCE_MODE read_frame_reference_mode(
+   }
+ }
+ 
+-static AVM_INLINE void inverse_transform_block(DecoderCodingBlock *dcb,
++static AVM_INLINE void inverse_transform_block(DB_ONLY(int row, int col)
++                                               DecoderCodingBlock *dcb,
+                                                const AV2_COMMON *cm, int plane,
+                                                const TX_TYPE tx_type,
+                                                const TX_SIZE tx_size,
+@@ -209,11 +210,35 @@ static AVM_INLINE void inverse_transform_block(DecoderCodingBlock *dcb,
      scan_line = AVMMAX(eob_data_c1->max_scan_line, eob_data_c2->max_scan_line);
      eob = AVMMAX(eob_data_c1->eob, eob_data_c2->eob);
    }
 -  av2_inverse_transform_block(
 +#if DEBUG_BLOCK_INFO
-+  const int mi_row = dcb->xd.mi_row;
-+  const int mi_col = dcb->xd.mi_col;
++  const int mi_row =
++      dcb->xd.mi_row + (row << dcb->xd.plane[plane].subsampling_y);
++  const int mi_col =
++      dcb->xd.mi_col + (col << dcb->xd.plane[plane].subsampling_x);
 +  const int print = BLOCK_TO_DEBUG && DEBUG_B_PIXELS && eob > 0;
 +  if (print && (0 || plane == AVM_PLANE_Y) && !(tx_type >> 4)) {
 +    // dav2d stores lossless IDTX coefficients untransposed
@@ -481,14 +497,25 @@ index f37b10870..d8aa59120 100644
        reduced_tx_set);
 +#if DEBUG_BLOCK_INFO
 +  if (print && plane == AVM_PLANE_Y) {
-+    hex_dump(dst, stride, tx_size_wide[tx_size], tx_size_high[tx_size], "recon", !!(dcb->xd.bd - 8));
++    const int w = AVMMIN(cm->mi_params.mi_cols - mi_col,
++                         tx_size_wide_unit[tx_size]) * MI_SIZE;
++    const int h = AVMMIN(cm->mi_params.mi_rows - mi_row,
++                         tx_size_high_unit[tx_size]) * MI_SIZE;
++    hex_dump(dst, stride, w, h, "recon", !!(dcb->xd.bd - 8));
 +  }
 +#endif
    const int width = tx_size_wide[tx_size] <= 32 ? tx_size_wide[tx_size] : 32;
    const int height = tx_size_high[tx_size] <= 32 ? tx_size_high[tx_size] : 32;
    const int sbSize = (width >= 8 && height >= 8) ? 8 : 4;
-@@ -366,6 +384,15 @@ static AVM_INLINE void predict_and_reconstruct_intra_block(DB_ONLY(const int dep
-                               pd->dst.stride, reduced_tx_set_used);
+@@ -362,10 +387,20 @@ static AVM_INLINE void predict_and_reconstruct_intra_block(DB_ONLY(const int dep
+       struct macroblockd_plane *const pd = &xd->plane[plane];
+       uint16_t *dst =
+           &pd->dst.buf[(row * pd->dst.stride + col) << MI_SIZE_LOG2];
+-      inverse_transform_block(dcb, cm, plane, tx_type, tx_size, dst,
+-                              pd->dst.stride, reduced_tx_set_used);
++      inverse_transform_block(DB_ONLY(row, col) dcb, cm, plane, tx_type,
++                              tx_size, dst, pd->dst.stride,
++                              reduced_tx_set_used);
      }
    }
 +#if DEBUG_BLOCK_INFO && DEBUG_B_PIXELS
@@ -503,13 +530,24 @@ index f37b10870..d8aa59120 100644
  
  #if CONFIG_MISMATCH_DEBUG
    {
-@@ -938,6 +965,29 @@ static AVM_INLINE void predict_inter_block(AV2_COMMON *const cm,
+@@ -428,8 +463,8 @@ static AVM_INLINE void inverse_transform_inter_block(DB_ONLY(const int depth)
+ 
+   uint16_t *dst =
+       &pd->dst.buf[(blk_row * pd->dst.stride + blk_col) << MI_SIZE_LOG2];
+-  inverse_transform_block(dcb, cm, plane, tx_type, tx_size, dst, pd->dst.stride,
+-                          reduced_tx_set_used);
++  inverse_transform_block(DB_ONLY(blk_row, blk_col) dcb, cm, plane, tx_type,
++                          tx_size, dst, pd->dst.stride, reduced_tx_set_used);
+ #if CONFIG_MISMATCH_DEBUG
+   int pixel_c, pixel_r;
+   const int blk_w = tx_size_wide[tx_size];
+@@ -938,6 +973,29 @@ static AVM_INLINE void predict_inter_block(AV2_COMMON *const cm,
      }
    }
  #endif  // CONFIG_INSPECTION
 +
 +#if DEBUG_B_PIXELS
-+  {
++  if (mbmi->skip_txfm[xd->tree_type == CHROMA_PART]) {
 +    struct macroblockd_plane *const pd = &xd->plane[0];
 +    const int plane_block_size =
 +      get_plane_block_size(bsize, pd->subsampling_x, pd->subsampling_y);
@@ -533,6 +571,29 @@ index f37b10870..d8aa59120 100644
  }
  
  static AVM_INLINE void copy_frame_mvs_inter_block(AV2_COMMON *const cm,
+@@ -1307,6 +1365,22 @@ static AVM_INLINE void decode_token_recon_block(DB_ONLY(const int depth)
+             for (col = col128;
+                  col < AVMMIN(col128 + mu128_wide, max_blocks_wide);
+                  col += mu_blocks_wide) {
++#if DEBUG_B_PIXELS
++              {
++                const struct macroblockd_plane *const pd = &xd->plane[0];
++                const int mi_row = xd->mi_row + row;
++                const int mi_col = xd->mi_col + col;
++                if (BLOCK_TO_DEBUG)
++                  hex_dump(&pd->dst.buf[(row * pd->dst.stride + col)
++                                        << MI_SIZE_LOG2],
++                           pd->dst.stride,
++                           AVMMIN(max_blocks_wide - col, mu_blocks_wide)
++                               << MI_SIZE_LOG2,
++                           AVMMIN(max_blocks_high - row, mu_blocks_high)
++                               << MI_SIZE_LOG2,
++                           "y-pred", !!(xd->bd - 8));
++              }
++#endif
+               for (int plane = plane_start; plane < plane_end; ++plane) {
+                 if (plane && !xd->is_chroma_ref) break;
+                 const struct macroblockd_plane *const pd = &xd->plane[plane];
 diff --git a/av2/encoder/encodemb.c b/av2/encoder/encodemb.c
 index c2cf414e5..2dd31408e 100644
 --- a/av2/encoder/encodemb.c

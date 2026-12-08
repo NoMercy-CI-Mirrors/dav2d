@@ -2975,7 +2975,8 @@ static int recon_b_luma_tx(Dav2dTaskContext *const t, DB_ONLY(const int depth)
             dsp->itx.itxfm_add[tx](dst, f->cur.p.stride[0],
                                    cf, txtp, eob HIGHBD_CALL_SUFFIX);
         if (BLOCK_TO_DEBUG && DEBUG_B_PIXELS) {
-            hex_dump(dst, f->cur.p.stride[0], t_dim->w * 4, t_dim->h * 4, "recon");
+            hex_dump(dst, f->cur.p.stride[0], imin(f->bw - t->bx, t_dim->w) * 4,
+                     imin(f->bh - t->by, t_dim->h) * 4, "recon");
         }
     }
 
