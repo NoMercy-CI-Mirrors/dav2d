@@ -225,6 +225,7 @@ static void add_spatial_candidate(const int y_off, const int x_off,
     if (ref.ref[1] == -1) {
         const int num = 1 + (ref.ref[0] >= 0);
         for (int n = 0; n < num; n++) {
+            const int bref = b->ref.ref[0] == TIP_FRAME ? rf->tip.ref.ref[n] : b->ref.ref[n];
             if (b->ref.ref[n] == ref.ref[0]) {
                 const mv cand_mv = ((b->mf & 1) && gmv[0].n != INVALID_MV) ?
                                    gmv[0] : b->mv[n];
@@ -265,17 +266,12 @@ static void add_spatial_candidate(const int y_off, const int x_off,
                 break;
             } else if (rf->mv_traj && rf->frm_hdr->use_ref_frame_mvs &&
                        (unsigned) ref.ref[0] < TIP_FRAME &&
-                       (b->ref.ref[0] == TIP_FRAME ||
-                        (unsigned) b->ref.ref[n] < TIP_FRAME) &&
+                       (unsigned) bref < TIP_FRAME &&
                        rt->rp_traj[ref.ref[0]][st->b8x8].n != INVALID_TMV &&
-                       rt->rp_traj[b->ref.ref[0] == TIP_FRAME ?
-                                   rf->tip.ref.ref[n] :
-                                   b->ref.ref[n]][st->b8x8].n != INVALID_TMV)
+                       rt->rp_traj[bref][st->b8x8].n != INVALID_TMV)
             {
-                union tmv a_mv;
                 union mv b_mv;
                 if (b->ref.ref[0] == TIP_FRAME) {
-                    a_mv = rt->rp_traj[rf->tip.ref.ref[n]][st->b8x8];
                     union tmv tmv = rt->rp_proj[off_8x8 >> 5].mv[off_8x8 & 31];
                     if (tmv.n == INVALID_TMV) tmv.n = 0;
                     const mv tipmv = scale_tmv(tmv, rf->tip.sf[n]);
@@ -284,9 +280,9 @@ static void add_spatial_candidate(const int y_off, const int x_off,
                         .x = iclip(tipmv.x + b->mv[0].x, -0xffff, 0xffff),
                     };
                 } else {
-                    a_mv = rt->rp_traj[b->ref.ref[n]][st->b8x8];
                     b_mv = b->mv[n];
                 }
+                const union tmv a_mv = rt->rp_traj[bref][st->b8x8];
                 const union tmv c_mv = rt->rp_traj[ref.ref[0]][st->b8x8];
                 const mv cand_mv = (mv) {
                     .y = iclip(b_mv.y + c_mv.y - a_mv.y, -0xffff, 0xffff),
@@ -297,13 +293,10 @@ static void add_spatial_candidate(const int y_off, const int x_off,
                                    st->dr, &st->drvd_cnt, 4, weight, cand_mv,
                                    0, 0, &st->drvd_iter_cntr, 2);
             } else if ((unsigned) ref.ref[0] < TIP_FRAME && b->ref.ref[0] >= 0 &&
-                       rf->ref_sign[ref.ref[0]] ==
-                           rf->ref_sign[b->ref.ref[0] == TIP_FRAME ?
-                                            rf->tip.ref.ref[n] :
-                                            b->ref.ref[n]])
+                       rf->ref_sign[ref.ref[0]] == rf->ref_sign[bref] &&
+                       rf->pocdiff[ref.ref[0]] && rf->pocdiff[bref])
             {
                 mv cand_mv;
-                int den;
                 if ((unsigned) b->ref.ref[0] == TIP_FRAME) {
                     union tmv tmv = rt->rp_proj[off_8x8 >> 5].mv[off_8x8 & 31];
                     if (tmv.n == INVALID_TMV) tmv.n = 0;
@@ -312,13 +305,11 @@ static void add_spatial_candidate(const int y_off, const int x_off,
                         .y = iclip(tipmv.y + b->mv[0].y, -0xffff, 0xffff),
                         .x = iclip(tipmv.x + b->mv[0].x, -0xffff, 0xffff),
                     };
-                    den = rf->abspocdiff[rf->tip.ref.ref[n]];
                 } else {
                     cand_mv = b->mv[n];
-                    den = rf->abspocdiff[b->ref.ref[n]];
                 }
                 cand_mv = dav2d_mv_projection(cand_mv, rf->abspocdiff[ref.ref[0]],
-                                              den, -0xffff, 0xffff);
+                                              rf->abspocdiff[bref], -0xffff, 0xffff);
                 add_candidate_sngl(DB_ARGS(rf, st->by4, st->bx4,
                                            y_off, x_off, "lnr-spc", n)
                                    st->dr, &st->drvd_cnt, 4, weight, cand_mv,
