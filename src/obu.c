@@ -1480,6 +1480,25 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
 #endif
 
         if (hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_OUTPUT) {
+            if (seqhdr->tip_explicit_qp) {
+                hdr->quant.yac = dav2d_get_bits(gb, 8 + !!seqhdr->hbd);
+                if (seqhdr->layout != DAV2D_PIXEL_LAYOUT_I400 && seqhdr->uvac_dq_enabled) {
+                    const int diff_uv_delta = seqhdr->separate_uv_delta_q ? dav2d_get_bit(gb) : 0;
+                    if (dav2d_get_bit(gb))
+                        hdr->quant.uac_delta = dav2d_get_sbits(gb, 7);
+                    hdr->quant.vac_delta = hdr->quant.uac_delta;
+                    if (diff_uv_delta)
+                        hdr->quant.vac_delta = dav2d_get_bit(gb) ? dav2d_get_sbits(gb, 7) : 0;
+                }
+            } else {
+                const Dav2dFrameHeader *const ref1hdr =
+                    c->refs[hdr->refidx[hdr->tip.ref[0]]].p.p.frame_hdr;
+                const Dav2dFrameHeader *const ref2hdr =
+                    c->refs[hdr->refidx[hdr->tip.ref[1]]].p.p.frame_hdr;
+                hdr->quant.yac = (ref1hdr->quant.yac + ref2hdr->quant.yac + 1) >> 1;
+                hdr->quant.uac_delta = (ref1hdr->quant.uac_delta + ref2hdr->quant.uac_delta + 1) >> 1;
+                hdr->quant.vac_delta = (ref1hdr->quant.vac_delta + ref2hdr->quant.vac_delta + 1) >> 1;
+            }
             if (seqhdr->db_sub_pu) {
                 hdr->deblock.sub_pu = dav2d_get_bit(gb);
                 if (hdr->deblock.sub_pu) {
@@ -1497,15 +1516,6 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
                    hdr->deblock.sub_pu, hdr->tip.apply_filter,
                    (gb->ptr - init_ptr) * 8 - gb->bits_left);
 #endif
-            if (seqhdr->tip_explicit_qp) {
-                // FIXME yac and (sometimes) u/v ac delta
-            } else {
-                const Dav2dFrameHeader *const ref1hdr =
-                    c->refs[hdr->refidx[hdr->tip.ref[0]]].p.p.frame_hdr;
-                const Dav2dFrameHeader *const ref2hdr =
-                    c->refs[hdr->refidx[hdr->tip.ref[1]]].p.p.frame_hdr;
-                hdr->quant.yac = (ref1hdr->quant.yac + ref2hdr->quant.yac + 1) >> 1;
-            }
 
             // FIXME this is read further down
             if (hdr->tip.apply_filter) {
