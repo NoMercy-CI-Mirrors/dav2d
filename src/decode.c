@@ -2078,7 +2078,7 @@ static int decode_b(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                 flag = dav2d_msac_decode_bool_adapt(&ts->msac,
                            ts->cdf.m.ccso[p][ctx]);
                 DEBUG_BLOCK_printf("%*sPost-ccso[pl=%c,ctx=%d,%d]: r=%d\n",
-                                   depth, "", "yuv"[p], ctx, flag, ts->msac.rng);
+                                   depth, "", "yuv"[p], ctx * 2, flag, ts->msac.rng);
             }
             const int ccso_bs_log2 = ulog2(ccso_bs);
             splat2d(&t->lf_mask->ccso[p][ccso_bidx], 4,
