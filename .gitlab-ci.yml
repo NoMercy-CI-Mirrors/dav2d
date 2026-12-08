@@ -468,7 +468,7 @@ test-debian-avm:
           sed -i 's|#define DEBUG_REFMV 0|#define DEBUG_REFMV 1|' av2/common/mvref_common.c
           sed -i 's|#define DEBUG_CI_HDR 0|#define DEBUG_CI_HDR 1|' av2/decoder/obu_ci.c
           sed -i 's|#define DEBUG_FGM_HDR 0|#define DEBUG_FGM_HDR 1|' av2/decoder/obu_fgm.c
-          sed -i 's|cm->current_frame.frame_number == 0|cm->current_frame.frame_number <= 4|' avm/debug.h
+          sed -i 's|cm->current_frame.display_order_hint == 0|cm->current_frame.display_order_hint <= 4|' avm/debug.h
           git diff
         - |
           mkdir x86-64

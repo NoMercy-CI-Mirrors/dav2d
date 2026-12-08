@@ -14,13 +14,13 @@ Subject: [PATCH 3/5] Partitioning, block and coefficient decoding debugging
  av2/decoder/decodemv.h      |  21 +-
  av2/decoder/decoder.c       |   5 +-
  av2/decoder/decoder.h       |  12 +-
- av2/decoder/decodetxb.c     | 246 +++++++++--
+ av2/decoder/decodetxb.c     | 251 +++++++++--
  av2/decoder/decodetxb.h     |  14 +-
  av2/decoder/detokenize.c    |   8 +-
  av2/decoder/detokenize.h    |   3 +-
  av2/encoder/rdopt.c         |  10 +-
  avm/debug.h                 |  16 +
- 15 files changed, 1853 insertions(+), 300 deletions(-)
+ 15 files changed, 1858 insertions(+), 300 deletions(-)
 
 diff --git a/av2/common/av2_common_int.h b/av2/common/av2_common_int.h
 index 83394d3ef..d6e8714c9 100644
@@ -32,7 +32,7 @@ index 83394d3ef..d6e8714c9 100644
      int mi_col = 0;
 +    xd->mi_row = sb_mi_row;
      while (mi_col < block_mi_wide && row_hits < BANK_SB_ABOVE_ROW_MAX_HITS) {
-+      xd->mi_col = mi_col;
++      xd->mi_col = sb_mi_col + mi_col;
        // Previous row position of SB boundary
        const int col_aligned_to_8x8 = ((mi_col >> 1) << 1);
        const int mi_grid_idx = get_mi_grid_idx(mi_params, sb_mi_row - 1,
@@ -2654,7 +2654,7 @@ index 78b9c4358..78932b19a 100644
                                   int preskip, avm_reader *r) {
    struct segmentation *const seg = &cm->seg;
    const CommonModeInfoParams *const mi_params = &cm->mi_params;
-@@ -949,9 +1061,11 @@ static int read_inter_segment_id(AV2_COMMON *const cm, MACROBLOCKD *const xd,
+@@ -949,7 +1061,7 @@ static int read_inter_segment_id(AV2_COMMON *const cm, MACROBLOCKD *const xd,
        if (seg->temporal_update) {
          mbmi->seg_id_predicted = 0;
        }
@@ -2662,12 +2662,8 @@ index 78b9c4358..78932b19a 100644
 +      segment_id = read_segment_id(DB_ONLY(depth) cm, xd, r, 1);
        set_segment_id(cm, mi_offset, x_inside_boundary, y_inside_boundary,
                       segment_id);
-+      DEBUG_BLOCK_printf("%*sPost-segid[%d]: r=%d\n",
-+                         depth, "", segment_id, r->ec.rng);
        return segment_id;
-     }
-   }
-@@ -966,18 +1080,22 @@ static int read_inter_segment_id(AV2_COMMON *const cm, MACROBLOCKD *const xd,
+@@ -966,18 +1078,22 @@ static int read_inter_segment_id(AV2_COMMON *const cm, MACROBLOCKD *const xd,
      if (mbmi->seg_id_predicted) {
        segment_id = get_predicted_segment_id(cm, mi_offset, x_inside_boundary,
                                              y_inside_boundary);
@@ -2693,7 +2689,7 @@ index 78b9c4358..78932b19a 100644
                            avm_reader *r) {
    if (!is_skip_mode_allowed(cm, xd)) return 0;
  
-@@ -985,10 +1103,14 @@ static int read_skip_mode(AV2_COMMON *cm, const MACROBLOCKD *xd,
+@@ -985,10 +1101,14 @@ static int read_skip_mode(AV2_COMMON *cm, const MACROBLOCKD *xd,
    FRAME_CONTEXT *ec_ctx = xd->tile_ctx;
    const int skip_mode = avm_read_symbol(r, ec_ctx->skip_mode_cdfs[ctx], 2,
                                          ACCT_INFO("skip_mode"));
@@ -2709,7 +2705,7 @@ index 78b9c4358..78932b19a 100644
                            avm_reader *r) {
    if (segfeature_active(&cm->seg, segment_id, SEG_LVL_SKIP)) {
      return 1;
-@@ -997,20 +1119,36 @@ static int read_skip_txfm(AV2_COMMON *cm, const MACROBLOCKD *xd, int segment_id,
+@@ -997,20 +1117,36 @@ static int read_skip_txfm(AV2_COMMON *cm, const MACROBLOCKD *xd, int segment_id,
      FRAME_CONTEXT *ec_ctx = xd->tile_ctx;
      const int skip_txfm = avm_read_symbol(r, ec_ctx->skip_txfm_cdfs[ctx], 2,
                                            ACCT_INFO("skip_txfm"));
@@ -2749,7 +2745,7 @@ index 78b9c4358..78932b19a 100644
    if (idx < n) {
      pmi->palette_colors[idx++] =
          avm_read_literal(r, bit_depth, ACCT_INFO("palette_colors"));
-@@ -1038,14 +1176,51 @@ static void read_palette_colors_y(MACROBLOCKD *const xd, int bit_depth,
+@@ -1038,14 +1174,51 @@ static void read_palette_colors_y(MACROBLOCKD *const xd, int bit_depth,
        }
      }
    }
@@ -2802,7 +2798,7 @@ index 78b9c4358..78932b19a 100644
    (void)bsize;
    PALETTE_MODE_INFO *const pmi = &mbmi->palette_mode_info;
    if (mbmi->mode == DC_PRED && xd->tree_type != CHROMA_PART) {
-@@ -1056,12 +1231,16 @@ static void read_palette_mode_info(AV2_COMMON *const cm, MACROBLOCKD *const xd,
+@@ -1056,12 +1229,16 @@ static void read_palette_mode_info(AV2_COMMON *const cm, MACROBLOCKD *const xd,
            avm_read_symbol(r, xd->tile_ctx->palette_y_size_cdf, PALETTE_SIZES,
                            ACCT_INFO("palette_size", "luma")) +
            2;
@@ -2821,7 +2817,7 @@ index 78b9c4358..78932b19a 100644
                                       MACROBLOCKD *const xd, avm_reader *r) {
    MB_MODE_INFO *const mbmi = xd->mi[0];
    mbmi->use_intra_dip = 0;
-@@ -1084,6 +1263,12 @@ static void read_intra_dip_mode_info(const AV2_COMMON *const cm,
+@@ -1084,6 +1261,12 @@ static void read_intra_dip_mode_info(const AV2_COMMON *const cm,
        mbmi->intra_dip_mode +=
            avm_read_symbol(r, mode_cdf, n_modes, ACCT_INFO("intra_dip_mode_n6"));
      }
@@ -2834,7 +2830,7 @@ index 78b9c4358..78932b19a 100644
    }
  }
  
-@@ -1217,7 +1402,8 @@ void av2_read_tx_type(const AV2_COMMON *const cm, MACROBLOCKD *xd, int blk_row,
+@@ -1217,7 +1400,8 @@ void av2_read_tx_type(const AV2_COMMON *const cm, MACROBLOCKD *xd, int blk_row,
    }
  }
  
@@ -2844,12 +2840,14 @@ index 78b9c4358..78932b19a 100644
                          int blk_row, int blk_col, TX_SIZE tx_size,
                          avm_reader *r) {
    MB_MODE_INFO *mbmi = xd->mi[0];
-@@ -1241,12 +1427,17 @@ void av2_read_cctx_type(const AV2_COMMON *const cm, MACROBLOCKD *xd,
+@@ -1241,12 +1425,19 @@ void av2_read_cctx_type(const AV2_COMMON *const cm, MACROBLOCKD *xd,
    (void)tx_size;
    cctx_type = avm_read_symbol(r, ec_ctx->cctx_type_cdf, CCTX_TYPES,
                                ACCT_INFO("cctx_type"));
 +#if DEBUG_BLOCK_INFO
-+  const int mi_row = xd->mi_row + blk_row, mi_col = xd->mi_col + blk_col, plane = 1;
++  const int mi_row = xd->mi_row + (blk_row << xd->plane[1].subsampling_y);
++  const int mi_col = xd->mi_col + (blk_col << xd->plane[1].subsampling_x);
++  const int plane = 1;
 +#endif
 +  DEBUG_CF_printf("%*sPost-cctx[%d]: r=%d\n",
 +                  depth, "", cctx_type, r->ec.rng);
@@ -4486,12 +4484,15 @@ index 8db11062f..f5aacd6ea 100644
          (is_inter || mbmi->fsc_mode[xd->tree_type == CHROMA_PART]) ? 1 : 0;
      all_zero = avm_read_symbol(
          r, ec_ctx->txb_skip_cdf[pred_mode_ctx][txs_ctx][txb_skip_ctx], 2,
-@@ -448,6 +504,12 @@ uint8_t av2_read_sig_txtype(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -448,6 +504,15 @@ uint8_t av2_read_sig_txtype(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
      all_zero = avm_read_symbol(r, ec_ctx->v_txb_skip_cdf[txb_skip_ctx], 2,
                                 ACCT_INFO("all_zero", "plane_v"));
    }
 +#if DEBUG_BLOCK_INFO
-+    const int mi_row = blk_row + xd->mi_row, mi_col = blk_col + xd->mi_col;
++    const int mi_row =
++        xd->mi_row + (blk_row << xd->plane[plane].subsampling_y);
++    const int mi_col =
++        xd->mi_col + (blk_col << xd->plane[plane].subsampling_x);
 +    DEBUG_CF_printf("%*sPost-all_zero[ctx=%d|%d|%d,%d]: r=%d\n",
 +                    depth, "", pred_mode_ctx, txs_ctx, txb_skip_ctx, all_zero,
 +                    r->ec.rng);
@@ -4499,7 +4500,7 @@ index 8db11062f..f5aacd6ea 100644
  
  #if CONFIG_INSPECTION
    MB_MODE_INFO *const mbmi = xd->mi[0];
-@@ -485,7 +547,11 @@ uint8_t av2_read_sig_txtype(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -485,7 +550,11 @@ uint8_t av2_read_sig_txtype(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
  
      return 0;
    }
@@ -4512,7 +4513,7 @@ index 8db11062f..f5aacd6ea 100644
  #if CONFIG_PARAKIT_COLLECT_DATA
               ,
               cm
-@@ -493,11 +559,22 @@ uint8_t av2_read_sig_txtype(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -493,11 +562,22 @@ uint8_t av2_read_sig_txtype(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
    );
    av2_read_tx_type(cm, xd, blk_row, blk_col, tx_size, r, plane, *eob,
                     is_inter ? 0 : *eob);
@@ -4536,7 +4537,7 @@ index 8db11062f..f5aacd6ea 100644
      } else {
        int row_offset, col_offset;
        get_chroma_mi_offsets(xd, &row_offset, &col_offset);
-@@ -505,10 +582,15 @@ uint8_t av2_read_sig_txtype(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -505,10 +585,15 @@ uint8_t av2_read_sig_txtype(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
                          CCTX_NONE);
      }
    }
@@ -4553,17 +4554,18 @@ index 8db11062f..f5aacd6ea 100644
                                   DecoderCodingBlock *dcb, avm_reader *const r,
                                   const int blk_row, const int blk_col,
                                   const int plane, const TX_SIZE tx_size) {
-@@ -553,6 +635,9 @@ uint8_t av2_read_coeffs_txb_skip(const AV2_COMMON *const cm,
+@@ -553,6 +638,10 @@ uint8_t av2_read_coeffs_txb_skip(const AV2_COMMON *const cm,
    eob_info *bob_data = dcb->bob_data[plane] + dcb->txb_offset[plane];
    bob_data->max_scan_line = 0;
  
 +#if DEBUG_BLOCK_INFO
-+  const int mi_row = xd->mi_row + blk_row, mi_col = xd->mi_col + blk_col;
++  const int mi_row = xd->mi_row + (blk_row << pd->subsampling_y);
++  const int mi_col = xd->mi_col + (blk_col << pd->subsampling_x);
 +#endif
    const TX_TYPE tx_type =
        av2_get_tx_type(xd, plane_type, blk_row, blk_col, tx_size,
                        is_reduced_tx_set_used(cm, plane_type));
-@@ -582,14 +667,19 @@ uint8_t av2_read_coeffs_txb_skip(const AV2_COMMON *const cm,
+@@ -582,14 +671,19 @@ uint8_t av2_read_coeffs_txb_skip(const AV2_COMMON *const cm,
        int level = avm_read_symbol(r, cdf_bob, nsymbs_bob,
                                    ACCT_INFO("level", "cdf_bob")) +
                    1;
@@ -4585,7 +4587,7 @@ index 8db11062f..f5aacd6ea 100644
                             base_cdf, br_cdf);
    }
  
-@@ -605,8 +695,12 @@ uint8_t av2_read_coeffs_txb_skip(const AV2_COMMON *const cm,
+@@ -605,8 +699,12 @@ uint8_t av2_read_coeffs_txb_skip(const AV2_COMMON *const cm,
        int idtx_sign_ctx = get_sign_ctx_skip(signs, levels, pos, bwl);
        sign = avm_read_symbol(r, ec_ctx->idtx_sign_cdf[size_ctx][idtx_sign_ctx],
                               2, ACCT_INFO("sign"));
@@ -4599,7 +4601,7 @@ index 8db11062f..f5aacd6ea 100644
        if (c == 0) dc_val = sign ? -level : level;
        // Bitmasking to clamp level to valid range:
        // The valid range for 8/10/12 bit video is at most 14/16/18 bit
-@@ -640,7 +734,13 @@ uint8_t av2_read_coeffs_txb_skip(const AV2_COMMON *const cm,
+@@ -640,7 +738,13 @@ uint8_t av2_read_coeffs_txb_skip(const AV2_COMMON *const cm,
  
  // This function returns the partial absolute level of the coefficient
  // with hidden parity.
@@ -4614,7 +4616,7 @@ index 8db11062f..f5aacd6ea 100644
                                             const int16_t *scan, int bwl,
                                             uint8_t *levels, int parity,
                                             base_ph_cdf_arr base_cdf_ph) {
-@@ -652,10 +752,13 @@ static INLINE tran_low_t read_coeff_hidden(avm_reader *r, TX_CLASS tx_class,
+@@ -652,10 +756,13 @@ static INLINE tran_low_t read_coeff_hidden(avm_reader *r, TX_CLASS tx_class,
    assert(q_index <= MAX_BASE_BR_RANGE);
    uint8_t level = (q_index << 1) + parity;
    levels[get_padded_idx(pos, bwl)] = level;
@@ -4629,18 +4631,19 @@ index 8db11062f..f5aacd6ea 100644
                              avm_reader *const r, const int blk_row,
                              const int blk_col, const int plane,
                              const TXB_CTX *const txb_ctx,
-@@ -696,6 +799,10 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -696,6 +803,11 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
    uint16_t *const eob = &(eob_data->eob);
    uint16_t *const max_scan_line = &(eob_data->max_scan_line);
  
 +#if DEBUG_BLOCK_INFO
-+  const int mi_row = blk_row + xd->mi_row, mi_col = blk_col + xd->mi_col;
++  const int mi_row = xd->mi_row + (blk_row << pd->subsampling_y);
++  const int mi_col = xd->mi_col + (blk_col << pd->subsampling_x);
 +#endif
 +
    const TX_TYPE tx_type =
        av2_get_tx_type(xd, plane_type, blk_row, blk_col, tx_size,
                        is_reduced_tx_set_used(cm, plane_type));
-@@ -717,7 +824,7 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -717,7 +829,7 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
             ? (*eob > 3 && cm->seq_params.enable_inter_ist)
             : (*eob != 1 && cm->seq_params.enable_ist &&
                !xd->mi[0]->fsc_mode[xd->tree_type == CHROMA_PART]))) {
@@ -4649,7 +4652,7 @@ index 8db11062f..f5aacd6ea 100644
    }
  
    if (*eob > 1) {
-@@ -740,6 +847,7 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -740,6 +852,7 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
      const int col = pos - (row << bwl);
      int limits = get_lf_limits(row, col, tx_class, plane);
      if (plane > 0) {
@@ -4657,7 +4660,7 @@ index 8db11062f..f5aacd6ea 100644
        if (limits) {
          avm_cdf_prob *cdf = ec_ctx->coeff_base_lf_eob_uv_cdf[coeff_ctx];
          level +=
-@@ -753,12 +861,16 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -753,12 +866,16 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
                   1;
  
          if (level > NUM_BASE_LEVELS) {
@@ -4675,7 +4678,7 @@ index 8db11062f..f5aacd6ea 100644
        if (limits) {
          avm_cdf_prob *cdf = ec_ctx->coeff_base_lf_eob_cdf[txs_ctx][coeff_ctx];
          level += avm_read_symbol(r, cdf, LF_BASE_SYMBOLS - 1,
-@@ -766,7 +878,7 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -766,7 +883,7 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
                   1;
  
          if (level > LF_NUM_BASE_LEVELS) {
@@ -4684,7 +4687,7 @@ index 8db11062f..f5aacd6ea 100644
            cdf = ec_ctx->coeff_br_lf_cdf[br_ctx];
            level += read_low_range(r, cdf);
          }
-@@ -777,11 +889,14 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -777,11 +894,14 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
                   1;
  
          if (level > NUM_BASE_LEVELS) {
@@ -4700,7 +4703,7 @@ index 8db11062f..f5aacd6ea 100644
      }
      levels[get_padded_idx(pos, bwl)] = level;
      state = tcq_next_state(state, level);
-@@ -803,7 +918,8 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -803,7 +923,8 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
      br_cdf_arr br_uv_cdf = ec_ctx->coeff_br_uv_cdf;
  
      if (tx_class == TX_CLASS_2D) {
@@ -4710,7 +4713,7 @@ index 8db11062f..f5aacd6ea 100644
                               br_lf_cdf, plane, base_cdf, br_cdf, base_lf_uv_cdf,
                               base_uv_cdf, br_uv_cdf, &state);
        if (enable_parity_hiding) {
-@@ -819,15 +935,18 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -819,15 +940,18 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
          is_hidden = num_nz >= PHTHRESH;
        }
        if (is_hidden) {
@@ -4732,7 +4735,7 @@ index 8db11062f..f5aacd6ea 100644
                            base_lf_cdf, br_lf_cdf, plane, base_cdf, br_cdf,
                            base_lf_uv_cdf, base_uv_cdf, br_uv_cdf, &state);
        if (enable_parity_hiding) {
-@@ -843,10 +962,12 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -843,10 +967,12 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
          is_hidden = num_nz >= PHTHRESH;
        }
        if (is_hidden) {
@@ -4747,7 +4750,7 @@ index 8db11062f..f5aacd6ea 100644
                              br_lf_cdf, plane, base_cdf, br_cdf, base_lf_uv_cdf,
                              base_uv_cdf, br_uv_cdf, &state);
        }
-@@ -877,27 +998,38 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -877,27 +1003,38 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
                  r,
                  ec_ctx->dc_sign_cdf[plane_type][is_hidden ? 1 : 0][dc_sign_ctx],
                  2, ACCT_INFO("sign", "dc_sign_cdf", "plane_y_or_u"));
@@ -4787,7 +4790,7 @@ index 8db11062f..f5aacd6ea 100644
                                  plane);
        }
        if (c == 0) dc_val = sign ? -level : level;
-@@ -976,7 +1108,8 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
+@@ -976,7 +1113,8 @@ uint8_t av2_read_coeffs_txb(const AV2_COMMON *const cm, DecoderCodingBlock *dcb,
    return cul_level;
  }
  
@@ -4797,15 +4800,15 @@ index 8db11062f..f5aacd6ea 100644
                                  DecoderCodingBlock *dcb, avm_reader *const r,
                                  const int plane, const int row, const int col,
                                  const TX_SIZE tx_size) {
-@@ -995,9 +1128,17 @@ void av2_read_coeffs_txb_facade(const AV2_COMMON *const cm,
+@@ -995,9 +1133,17 @@ void av2_read_coeffs_txb_facade(const AV2_COMMON *const cm,
                pd->left_entropy_context + row, &txb_ctx,
                mbmi->fsc_mode[xd->tree_type == CHROMA_PART] &&
                    cm->seq_params.enable_fsc);
 +#if DEBUG_BLOCK_INFO
-+  const int mi_row = xd->mi_row + row, mi_col = xd->mi_col + col;
++  const int mi_row = xd->mi_row + (row << pd->subsampling_y);
++  const int mi_col = xd->mi_col + (col << pd->subsampling_x);
 +  DEBUG_CF_printf("%*sdecode_cf[y=%d,x=%d,pl=%d,tx=%dx%d]: r=%d\n",
-+                  depth - 1, "", xd->mi_row + (row << pd->subsampling_y),
-+                  xd->mi_col + (col << pd->subsampling_x), plane,
++                  depth - 1, "", mi_row, mi_col, plane,
 +                  tx_size_wide[tx_size], tx_size_high[tx_size], r->ec.rng);
 +#endif
  
@@ -4817,7 +4820,7 @@ index 8db11062f..f5aacd6ea 100644
  
    const PLANE_TYPE plane_type = get_plane_type(plane);
    const TX_TYPE tx_type =
-@@ -1011,10 +1152,12 @@ void av2_read_coeffs_txb_facade(const AV2_COMMON *const cm,
+@@ -1011,10 +1157,12 @@ void av2_read_coeffs_txb_facade(const AV2_COMMON *const cm,
            get_primary_tx_type(tx_type) == IDTX && plane == PLANE_TYPE_Y) ||
           use_inter_fsc(cm, plane, tx_type, is_inter))) {
        cul_level =
@@ -4832,7 +4835,7 @@ index 8db11062f..f5aacd6ea 100644
      }
    } else {
      av2_update_txk_skip_array(cm, xd->mi_row, xd->mi_col, xd->tree_type,
-@@ -1028,7 +1171,16 @@ void av2_read_coeffs_txb_facade(const AV2_COMMON *const cm,
+@@ -1028,7 +1176,16 @@ void av2_read_coeffs_txb_facade(const AV2_COMMON *const cm,
                          is_reduced_tx_set_used(cm, plane_type));
      update_txk_array(xd, row, col, tx_size, tx_type_inter);
    }
@@ -4990,7 +4993,7 @@ index 6a1bb0994..d6da5d8ac 100644
 +#if DEBUG_BLOCK_INFO
 +#define DB_ONLY(x...) x,
 +#define BLOCK_TO_DEBUG \
-+    (cm->current_frame.frame_number == 0 && \
++    (cm->current_frame.display_order_hint == 0 && \
 +     mi_row >= 0 && mi_row < 16 && mi_col >= 0 && mi_col < 16)
 +#define DEBUG_BLOCK_printf(fmt...) \
 +    if (BLOCK_TO_DEBUG) printf(fmt)
