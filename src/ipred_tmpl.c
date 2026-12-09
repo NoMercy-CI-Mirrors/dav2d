@@ -1346,7 +1346,7 @@ cfl_mh_gen_y_444_c(pixel *dst, const pixel *src, const pixel *const top_sb_edge,
     }
 }
 
-#define SQRND(v) (((v) * (v) + mid) >> bd)
+#define SQRND(v) ((int) (((unsigned) (v) * (v) + mid) >> bd))
 #define GEN_MATRIX() \
     do { \
         mat[0][0] += v0 * v0; \
