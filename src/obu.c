@@ -193,8 +193,9 @@ static NOINLINE void parse_tile_info(Dav2dTileInfo *const thdr,
 }
 
 static ALWAYS_INLINE void parse_seg_info(Dav2dSegmentationDataSet *const seg,
-                                         GetBits *const gb, const int n_seg)
+                                         GetBits *const gb, const int ext)
 {
+    const int n_seg = 8 << ext;
     for (int n = 0, m = 1; n < n_seg; n++, m <<= 1) {
         if (dav2d_get_bit(gb)) {
             seg->delta_q_mask |= m;
@@ -395,8 +396,7 @@ static NOINLINE int parse_seq_hdr(Dav2dSequenceHeader *const hdr,
     hdr->segmentation.info_present = dav2d_get_bit(gb);
     if (hdr->segmentation.info_present) {
         hdr->segmentation.adaptive = dav2d_get_bit(gb);
-        parse_seg_info(&hdr->segmentation.d, gb,
-                       8 << hdr->segmentation.ext);
+        parse_seg_info(&hdr->segmentation.d, gb, hdr->segmentation.ext);
     }
 #if DEBUG_SEQ_HDR
     printf("SEQHDR: post-segmentation[extseg:%d,seginfo:%d]: off=%u\n",
@@ -1138,13 +1138,13 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
     if (obu_type == DAV2D_OBU_BRIDGE) hdr->multi_frame_hdr_id = 0;
     else hdr->multi_frame_hdr_id = dav2d_get_vlc(gb);
 
+    const Dav2dMultiFrameHeader *mfh = NULL;
     int seqhdr_idx;
     if (hdr->multi_frame_hdr_id) {
         if (hdr->multi_frame_hdr_id >= DAV2D_MAX_MFH_NUM) goto error;
-        const Dav2dMultiFrameHeader *const multi_frame_hdr =
-            c->multi_frame_hdrs[hdr->multi_frame_hdr_id];
-        if (!multi_frame_hdr) goto error;
-        seqhdr_idx = multi_frame_hdr->seq_hdr_id;
+        mfh = c->multi_frame_hdrs[hdr->multi_frame_hdr_id];
+        if (!mfh) goto error;
+        seqhdr_idx = mfh->seq_hdr_id;
     }
     else seqhdr_idx = dav2d_get_vlc(gb);
 
@@ -1666,13 +1666,21 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
     // segmentation data
     hdr->segmentation.enabled = dav2d_get_bit(gb);
     if (hdr->segmentation.enabled) {
-        if (seqhdr->segmentation.info_present &&
-            (!seqhdr->segmentation.adaptive || dav2d_get_bit(gb)))
-        {
-            hdr->segmentation.d = seqhdr->segmentation.d;
+        const Dav2dSegmentationDataSet *seg_d = NULL;
+        int seg_allow_change = 0;
+        if (mfh && mfh->segmentation.present) {
+            if (mfh->segmentation.ext == seqhdr->segmentation.ext) {
+                seg_d = &mfh->segmentation.d;
+                seg_allow_change = mfh->segmentation.allow_change;
+            }
+        } else if (seqhdr->segmentation.info_present) {
+            seg_d = &seqhdr->segmentation.d;
+            seg_allow_change = seqhdr->segmentation.adaptive;
+        }
+        if (seg_d && (!seg_allow_change || dav2d_get_bit(gb))) {
+            hdr->segmentation.d = *seg_d;
         } else {
-            parse_seg_info(&hdr->segmentation.d, gb,
-                           8 << seqhdr->segmentation.ext);
+            parse_seg_info(&hdr->segmentation.d, gb, seqhdr->segmentation.ext);
         }
         if (hdr->primary_ref_frame == DAV2D_PRIMARY_REF_NONE) {
             hdr->segmentation.update_map = 1;
@@ -2658,6 +2666,7 @@ static void parse_multi_frame_hdr(Dav2dMultiFrameHeader *const hdr, GetBits *con
     if (hdr->segmentation.present) {
         hdr->segmentation.ext = dav2d_get_bit(gb);
         hdr->segmentation.allow_change = dav2d_get_bit(gb);
+        parse_seg_info(&hdr->segmentation.d, gb, hdr->segmentation.ext);
     }
 #if DEBUG_MULTI_FRAME_HDR
     printf("MULTIFRAMEHDR: post-segmentation[%d,ext:%d,allow_change:%d]: off=%td\n",

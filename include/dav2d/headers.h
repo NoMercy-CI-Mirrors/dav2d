@@ -671,6 +671,7 @@ typedef struct Dav2dMultiFrameHeader {
         uint8_t allow_change;
         uint8_t ext;
         uint8_t present;
+        Dav2dSegmentationDataSet d;
     } segmentation;
 
     uint8_t seq_hdr_id;
