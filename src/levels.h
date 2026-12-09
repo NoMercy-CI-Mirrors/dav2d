@@ -34,11 +34,16 @@
 #include "common/attributes.h"
 
 enum ObuMetaType {
-    OBU_META_HDR_CLL     = 1,
-    OBU_META_HDR_MDCV    = 2,
-    OBU_META_SCALABILITY = 3,
-    OBU_META_ITUT_T35    = 4,
-    OBU_META_TIMECODE    = 5,
+    OBU_META_HDR_CLL                = 1,
+    OBU_META_HDR_MDCV               = 2,
+    OBU_META_ITUT_T35               = 3,
+    OBU_META_TIMECODE               = 4,
+    OBU_META_DECODED_FRAME_HASH     = 5,
+    OBU_META_BANDING_HINTS          = 6,
+    OBU_META_ICC_PROFILE            = 7,
+    OBU_META_SCAN_TYPE              = 8,
+    OBU_META_TEMPORAL_POINT_INFO    = 9,
+    OBU_META_USER_DATA_UNREGISTERED = 10,
 };
 
 enum TxfmSize {

@@ -2920,9 +2920,23 @@ ptrdiff_t dav2d_parse_obus(Dav2dContext *const c, Dav2dData *const in) {
 #if DEBUG_OBU_METADATA
         const uint8_t *const init_ptr = gb.ptr;
 #endif
-        // obu metadta type field
+        // TODO: implement layer and persistence handling
+        dav2d_get_bits(&gb, 4); // metadata_is_suffix, muh_layer_idc
+        const int cancel = dav2d_get_bit(&gb);
+        dav2d_get_bits(&gb, 3); // muh_persistence_idc
         const enum ObuMetaType meta_type = dav2d_get_uleb128(&gb);
         if (gb.error) goto error;
+
+        if (cancel) {
+            if (meta_type == OBU_META_HDR_CLL) {
+                c->content_light = NULL;
+                dav2d_ref_dec(&c->content_light_ref);
+            } else if (meta_type == OBU_META_HDR_MDCV) {
+                c->mastering_display = NULL;
+                dav2d_ref_dec(&c->mastering_display_ref);
+            }
+            break;
+        }
 
         switch (meta_type) {
         case OBU_META_HDR_CLL: {
@@ -3067,14 +3081,18 @@ ptrdiff_t dav2d_parse_obus(Dav2dContext *const c, Dav2dData *const in) {
             c->n_itut_t35++;
             break;
         }
-        case OBU_META_SCALABILITY:
         case OBU_META_TIMECODE:
+        case OBU_META_DECODED_FRAME_HASH:
+        case OBU_META_BANDING_HINTS:
+        case OBU_META_ICC_PROFILE:
+        case OBU_META_SCAN_TYPE:
+        case OBU_META_TEMPORAL_POINT_INFO:
+        case OBU_META_USER_DATA_UNREGISTERED:
             // ignore metadata OBUs we don't care about
             break;
         default:
             // print a warning but don't fail for unknown types
-            if (meta_type > 31) // Types 6 to 31 are "Unregistered user private", so ignore them.
-                dav2d_log(c, "Unknown Metadata OBU type %d\n", meta_type);
+            dav2d_log(c, "Unknown Metadata OBU type %d\n", meta_type);
             break;
         }
 
