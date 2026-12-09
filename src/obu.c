@@ -1779,13 +1779,14 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
     if (!hdr->all_lossless) {
         if (hdr->frame_type == DAV2D_FRAME_TYPE_INTER && seqhdr->db_sub_pu)
             hdr->deblock.sub_pu = dav2d_get_bit(gb);
-        hdr->deblock.level_y[0] = dav2d_get_bit(gb);
-        hdr->deblock.level_y[1] = dav2d_get_bit(gb);
+        const int mfh_db = mfh && mfh->deblock.present;
+        hdr->deblock.level_y[0] = mfh_db ? mfh->deblock.level_y[0] : dav2d_get_bit(gb);
+        hdr->deblock.level_y[1] = mfh_db ? mfh->deblock.level_y[1] : dav2d_get_bit(gb);
         if (seqhdr->layout != DAV2D_PIXEL_LAYOUT_I400 &&
             (hdr->deblock.level_y[0] || hdr->deblock.level_y[1]))
         {
-            hdr->deblock.level_u = dav2d_get_bit(gb);
-            hdr->deblock.level_v = dav2d_get_bit(gb);
+            hdr->deblock.level_u = mfh_db ? mfh->deblock.level_u : dav2d_get_bit(gb);
+            hdr->deblock.level_v = mfh_db ? mfh->deblock.level_v : dav2d_get_bit(gb);
         }
         const int bits = seqhdr->df_par_bits, off = 1 << (bits - 1);
         if (hdr->deblock.level_y[0] && dav2d_get_bit(gb))
