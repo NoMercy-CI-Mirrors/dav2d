@@ -1019,15 +1019,17 @@ static int derive_pri_sec_ref(const Dav2dContext *const c) {
     }
     const int refs[2] = { cand[0].idx, cand[1].idx };
 
-    if (!hdr->primary_ref_signaled || refs[0] == DAV2D_PRIMARY_REF_NONE) {
+    if (!hdr->primary_ref_signaled) {
         hdr->primary_ref_frame = refs[0];
     } else if (hdr->primary_ref_frame != DAV2D_PRIMARY_REF_NONE &&
                hdr->primary_ref_frame >= hdr->n_ref_frames)
     {
         return DAV2D_ERR(EINVAL);
     }
-    hdr->secondary_ref_frame = hdr->primary_ref_frame == DAV2D_PRIMARY_REF_NONE ?
-        DAV2D_PRIMARY_REF_NONE : refs[refs[1] != hdr->primary_ref_frame];
+    const int pri = hdr->primary_ref_frame;
+    hdr->secondary_ref_frame = pri == DAV2D_PRIMARY_REF_NONE ? DAV2D_PRIMARY_REF_NONE :
+        pri == refs[0] || (refs[1] != pri && refs[1] != DAV2D_PRIMARY_REF_NONE) ?
+        refs[1] : refs[0];
     return 0;
 }
 
