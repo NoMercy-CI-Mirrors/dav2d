@@ -5722,8 +5722,7 @@ int dav2d_submit_frame(Dav2dContext *const c) {
             }
             f->gmv_warp_allowed[i] = f->frame_hdr->gmv.m[i].type > DAV2D_WM_TYPE_TRANSLATION &&
                                      !f->frame_hdr->force_integer_mv &&
-                                     !dav2d_get_shear_params(&f->frame_hdr->gmv.m[i]) &&
-                                     !f->svc[i][0].scale;
+                                     !dav2d_get_shear_params(&f->frame_hdr->gmv.m[i]);
         }
         if (f->frame_hdr->tip.frame_mode &&
             (f->svc[f->frame_hdr->tip.ref[0]][0].scale ||
