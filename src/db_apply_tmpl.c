@@ -70,17 +70,18 @@ static void init_deblock_thr_lut_uv(const Dav2dSequenceHeader *const seq_hdr,
                                     const int qidx, pixel lut[2][2][16])
 {
     const int qmax = 255 + 48 * hbd;
+    const int tip = frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_OUTPUT;
     for (int i = 0; i < n_seg; i++) {
         const int yac = frame_hdr->segmentation.enabled ?
             iclip(qidx + frame_hdr->segmentation.d.delta_q[i], 0, qmax) : qidx;
-        const int uac = clip_qidx(yac, frame_hdr->quant.uac_delta +
-                                       seq_hdr->base_uvac_dq, qmax) +
-                        8 * frame_hdr->deblock.delta_q_u;
+        const int udelta = frame_hdr->quant.uac_delta + seq_hdr->base_uvac_dq;
+        const int uac = tip ? yac + udelta : clip_qidx(yac, udelta, qmax) +
+                                             8 * frame_hdr->deblock.delta_q_u;
         lut[0][0][i] = deblock_quant_thr(hbd, uac);
         lut[0][1][i] = deblock_side_thr(hbd, uac);
-        const int vac = clip_qidx(yac, frame_hdr->quant.vac_delta +
-                                       seq_hdr->base_uvac_dq, qmax) +
-                        8 * frame_hdr->deblock.delta_q_v;
+        const int vdelta = frame_hdr->quant.vac_delta + seq_hdr->base_uvac_dq;
+        const int vac = tip ? yac + vdelta : clip_qidx(yac, vdelta, qmax) +
+                                             8 * frame_hdr->deblock.delta_q_v;
         lut[1][0][i] = deblock_quant_thr(hbd, vac);
         lut[1][1][i] = deblock_side_thr(hbd, vac);
     }
