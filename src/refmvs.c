@@ -669,7 +669,8 @@ void dav2d_refmvs_find(const refmvs_tile *const rt,
             if (bx4 - x_off - 2 >= rt->tile_col.start)
                 tl = bx4 & (rf->sbsz - 2) ? &rt->ra[(bx4 >> 1) - 1] : &rt->ra_tl;
             if (bw4 > 2) lmt = &rt->ra[bx4 >> 1];
-            if (bw4 == w4) rmt = &rt->ra[(bx4 >> 1) + (abw4 >> 1) - 1];
+            if (bx4 - x_off + abw4 - 2 < rt->tile_col.end)
+                rmt = &rt->ra[(bx4 >> 1) + (abw4 >> 1) - 1];
             if (bx4 - x_off + abw4 < rt->tile_col.end && bw4 <= 16)
                 tr = &rt->ra[(bx4 >> 1) + (abw4 >> 1)];
         } else {
