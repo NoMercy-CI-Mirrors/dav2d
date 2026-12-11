@@ -431,6 +431,13 @@ static int has_grain(const Dav2dPicture *const pic) {
                                       fgdata->chroma_scaling_from_luma));
 }
 
+static int queue_full(const Dav2dContext *const c) {
+    // parsing an OBU queues at most the new picture and all refs
+    int avail = c->dpb_out - c->dpb_in - 1;
+    if (avail < 0) avail += c->dpb_sz;
+    return c->seq_hdr && avail <= c->seq_hdr->ref_frames;
+}
+
 static int output_image(Dav2dContext *const c, Dav2dPicture *const out) {
     if (c->dpb_in == c->dpb_out) {
         if (!c->drain) return DAV2D_ERR(EAGAIN);
@@ -442,7 +449,7 @@ static int output_image(Dav2dContext *const c, Dav2dPicture *const out) {
     struct OutputQueue *const q = &c->dpb[c->dpb_out];
     unsigned progress = c->n_fc == 1 ? UINT_MAX :
         atomic_load_explicit(&q->p.progress[2], memory_order_acquire);
-    if (c->drain && c->n_fc > 1) {
+    if (c->n_fc > 1 && (c->drain || queue_full(c))) {
         pthread_mutex_lock(&c->task_thread.lock);
         unsigned next = c->frame_thread.next;
         while (progress != FRAME_ERROR && progress != UINT_MAX) {
@@ -488,12 +495,7 @@ static int output_picture_ready(Dav2dContext *const c) {
 
 // Whether a frame can be submitted without waiting for a frame slot
 static int can_submit_frame(Dav2dContext *const c) {
-    if (c->n_fc == 1) return 0;
-
-    // parsing an OBU queues at most the new picture and all refs
-    int queued = c->dpb_in - c->dpb_out;
-    if (queued < 0) queued += c->dpb_sz;
-    if (queued + 1 + DAV2D_NUM_REF_FRAMES >= c->dpb_sz) return 0;
+    if (c->n_fc == 1 || queue_full(c)) return 0;
 
     pthread_mutex_lock(&c->task_thread.lock);
     const int slot_free = !c->fc[c->frame_thread.next].n_tile_data;
@@ -513,7 +515,7 @@ static int gen_picture(Dav2dContext *const c) {
     if (output_picture_ready(c) && !can_submit_frame(c))
         return 0;
 
-    while (in->sz > 0) {
+    while (in->sz > 0 && !queue_full(c)) {
         const ptrdiff_t res = dav2d_parse_obus(c, in);
         if (res < 0) {
             dav2d_data_unref_internal(in);
