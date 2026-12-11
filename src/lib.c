@@ -444,11 +444,10 @@ static int output_image(Dav2dContext *const c, Dav2dPicture *const out) {
         atomic_load_explicit(&q->p.progress[2], memory_order_acquire);
     if (c->drain && c->n_fc > 1) {
         pthread_mutex_lock(&c->task_thread.lock);
+        unsigned next = c->frame_thread.next;
         while (progress != FRAME_ERROR && progress != UINT_MAX) {
-            const unsigned next = c->frame_thread.next++;
-            if (c->frame_thread.next == c->n_fc)
-                c->frame_thread.next = 0;
             Dav2dFrameContext *const f = &c->fc[next];
+            if (++next == c->n_fc) next = 0;
             while (f->n_tile_data != 0) {
                 pthread_cond_wait(&f->task_thread.cond,
                                   &c->task_thread.lock);
