@@ -106,6 +106,7 @@ typedef struct refmvs_frame {
     } tip;
     uint8_t ref_sign[7];
     int8_t pocdiff[7];
+    int n_refs; // frm_hdr->n_ref_frames
     uint64_t ref_flip;
     uint8_t abspocdiff[7];
     uint8_t high_priority_tmvp_mask;

@@ -1111,7 +1111,8 @@ struc refmvs_frame
                                 resb 1
     .ref_sign:                  resb 7
     .pocdiff:                   resb 7
-                                resb 6
+                                resb 2
+    .n_refs:                    resd 1
     .ref_flip:                  resq 1
     .abspocdiff:                resb 7
     .high_priority_tmvp_mask:   resb 1
@@ -2204,7 +2205,7 @@ cglobal load_tmvs_refs, 5, 15, 16, 0-LoadTmvsStk_size, \
     dec                      yd
     jg .clear.rp_traj.x32_yloop
     inc                      nd
-    cmp                      nd, 7
+    cmp                      nd, [rfq+refmvs_frame.n_refs]
     jl .clear.rp_traj.x32_nloop
     test                     wd, wd
     jle .clear.rp_traj.end
@@ -2230,7 +2231,7 @@ cglobal load_tmvs_refs, 5, 15, 16, 0-LoadTmvsStk_size, \
     dec                      yd
     jg .clear.rp_traj.w8_yloop
     inc                      nd
-    cmp                      nd, 7
+    cmp                      nd, [rfq+refmvs_frame.n_refs]
     jl .clear.rp_traj.w8_nloop
     add                   xoffq, 32
     sub                      wd, 8
@@ -2249,7 +2250,7 @@ cglobal load_tmvs_refs, 5, 15, 16, 0-LoadTmvsStk_size, \
     dec                      yd
     jg .clear.rp_traj.w16_yloop
     inc                      nd
-    cmp                      nd, 7
+    cmp                      nd, [rfq+refmvs_frame.n_refs]
     jl .clear.rp_traj.w16_nloop
     add                   xoffq, 64
     sub                      wd, 16
@@ -2315,7 +2316,7 @@ cglobal load_tmvs_refs, 5, 15, 16, 0-LoadTmvsStk_size, \
     dec                      yd
     jg .clear.rp_map.x32_yloop
     inc                      nd
-    cmp                      nd, 7
+    cmp                      nd, [rfq+refmvs_frame.n_refs]
     jl .clear.rp_map.x32_nloop
     test                     wd, wd
     jle .clear.rp_map.knext
@@ -2341,7 +2342,7 @@ cglobal load_tmvs_refs, 5, 15, 16, 0-LoadTmvsStk_size, \
     dec                      yd
     jg .clear.rp_map.w8_yloop
     inc                      nd
-    cmp                      nd, 7
+    cmp                      nd, [rfq+refmvs_frame.n_refs]
     jl .clear.rp_map.w8_nloop
     add                   xoffq, 16
     sub                      wd, 8
@@ -2359,7 +2360,7 @@ cglobal load_tmvs_refs, 5, 15, 16, 0-LoadTmvsStk_size, \
     dec                      yd
     jg .clear.rp_map.w16_yloop
     inc                      nd
-    cmp                      nd, 7
+    cmp                      nd, [rfq+refmvs_frame.n_refs]
     jl .clear.rp_map.w16_nloop
     add                   xoffq, 32
     sub                      wd, 16

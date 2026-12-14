@@ -4831,7 +4831,7 @@ int dav2d_decode_tile_sbrow(Dav2dTaskContext *const t) {
     {
         const int sby = (t->by - ts->tiling.row_start) >> f->sb_shift;
         int (*const lowest_px)[2] = ts->lowest_pixel[sby];
-        for (int n = 0; n < 7; n++)
+        for (int n = 0; n < f->frame_hdr->n_ref_frames; n++)
             for (int m = 0; m < 2; m++)
                 lowest_px[n][m] = INT_MIN;
     }
@@ -5507,27 +5507,25 @@ void dav2d_decode_frame_exit(Dav2dFrameContext *const f, int retval) {
         memset(f->frame_thread.cf, 0,
                (size_t)f->frame_thread.cf_sz * 256 * 256 / 2);
     }
-    for (int i = 0; i < 7; i++) {
-        if (f->refp[i].p.frame_hdr) {
-            if (!retval && c->n_fc > 1 && c->strict_std_compliance &&
-                atomic_load_explicit(&f->refp[i].progress[2], memory_order_relaxed) == FRAME_ERROR)
-            {
-                retval = DAV2D_ERR(EINVAL);
-                dav2d_thread_picture_set_error(&f->cur, retval);
-                atomic_store_explicit(&f->cur.progress[2], FRAME_ERROR, memory_order_release);
-            }
-            dav2d_thread_picture_unref(&f->refp[i]);
+    for (int i = 0; i < f->frame_hdr->n_ref_frames; i++) {
+        if (!retval && c->n_fc > 1 && c->strict_std_compliance &&
+            atomic_load_explicit(&f->refp[i].progress[2], memory_order_relaxed) == FRAME_ERROR)
+        {
+            retval = DAV2D_ERR(EINVAL);
+            dav2d_thread_picture_set_error(&f->cur, retval);
+            atomic_store_explicit(&f->cur.progress[2], FRAME_ERROR, memory_order_release);
         }
+        dav2d_thread_picture_unref(&f->refp[i]);
         dav2d_ref_dec(&f->ref_mvs_ref[i]);
     }
 
     dav2d_thread_picture_unref(&f->cur);
     dav2d_cdf_thread_unref(&f->in_cdf);
-    if (f->frame_hdr && f->use_pri_sec_cdf) {
+    if (f->use_pri_sec_cdf) {
         dav2d_cdf_thread_unref(&f->src_cdf[0]);
         dav2d_cdf_thread_unref(&f->src_cdf[1]);
     }
-    if (f->frame_hdr && f->frame_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_OUTPUT) {
+    if (f->frame_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_OUTPUT) {
         if (f->out_cdf.progress)
             atomic_store_explicit(f->out_cdf.progress, retval == 0 ? 1 : TILE_ERROR,
                                   memory_order_release);
@@ -6069,7 +6067,7 @@ error:
     }
     if (f->frame_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_OUTPUT)
         dav2d_cdf_thread_unref(&f->out_cdf);
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < f->frame_hdr->n_ref_frames; i++) {
         if (f->refp[i].p.frame_hdr)
             dav2d_thread_picture_unref(&f->refp[i]);
         dav2d_ref_dec(&f->ref_mvs_ref[i]);

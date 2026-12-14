@@ -907,12 +907,18 @@ static void check_load_tmvs_refs_fn(const Dav2dRefmvsDSPContext *const c) {
                     const int mfmv_sbsz8 = rf.mfmv_sbsz8 = 8 << mfmv_sbsz;
                     const ptrdiff_t stride = rf.rp_stride = 256;
 
+                    // each mfmv needs a unique (ref, dir) pair
+                    const int min_refs = imax(1, (mfmv + 1) >> 1);
+                    const int n_refs = min_refs + rnd() % (8 - min_refs);
+                    frm_hdr.n_ref_frames = rf.n_refs = n_refs;
+                    // unused references must not be accessed
                     for (int n = 0; n < 7; n++) {
-                        c_dst_traj[n] = c_dst_traj_mem[n];
-                        a_dst_traj[n] = a_dst_traj_mem[n];
+                        const int used = n < n_refs;
+                        c_dst_traj[n] = used ? c_dst_traj_mem[n] : NULL;
+                        a_dst_traj[n] = used ? a_dst_traj_mem[n] : NULL;
                         for (int k = 0; k < 3; k++) {
-                            c_dst_map[k][n] = c_dst_map_mem[k][n];
-                            a_dst_map[k][n] = a_dst_map_mem[k][n];
+                            c_dst_map[k][n] = used ? c_dst_map_mem[k][n] : NULL;
+                            a_dst_map[k][n] = used ? a_dst_map_mem[k][n] : NULL;
                         }
                     }
                     rf.frm_hdr = &frm_hdr;
@@ -967,8 +973,8 @@ static void check_load_tmvs_refs_fn(const Dav2dRefmvsDSPContext *const c) {
 
                         // the realistic field uses one of the 4 nearest
                         // references for each mfmv
-                        int cand[7], n_cand = field ? 4 : 7;
-                        for (int n = 0; n < 7; n++) {
+                        int cand[7], n_cand = field ? imin(4, n_refs) : n_refs;
+                        for (int n = 0; n < n_refs; n++) {
                             const int d =
                                 abs(get_poc_diff(order_hint_n_bits, ref_poc[n], poc));
                             int m = n;
@@ -984,11 +990,11 @@ static void check_load_tmvs_refs_fn(const Dav2dRefmvsDSPContext *const c) {
 
                         int i = 0;
                         uint8_t done[7][2] = {{ 0 }};
-                        if (rf.n_mfmvs && rnd() & 1) {
+                        if (rf.n_mfmvs && n_refs > 1 && rnd() & 1) {
                             const int r0 = rf.mfmv[0].ref = cand[rnd() % n_cand];
                             int r1;
                             do {
-                                r1 = rf.mfmv[0].tgt = rnd() % 7;
+                                r1 = rf.mfmv[0].tgt = rnd() % n_refs;
                             } while (r1 == r0);
                             const int dir = rf.mfmv[0].dir =
                                 get_poc_diff(order_hint_n_bits, ref_poc[r0],
@@ -1017,12 +1023,12 @@ static void check_load_tmvs_refs_fn(const Dav2dRefmvsDSPContext *const c) {
                                     const int diff2 = get_poc_diff(order_hint_n_bits,
                                                                    rpoc, rrpoc);
                                     rf.mfmv_ref2ref[n][m] = diff2 + 31U < 63U ? diff2 : INVALID_REF2REF;
-                                    int l = 7;
+                                    int l = n_refs;
                                     if (diff2)
-                                        for (l = 0; l < 7; l++)
+                                        for (l = 0; l < n_refs; l++)
                                             if (rrpoc == ref_poc[l])
                                                 break;
-                                    rf.mfmv_ref2idx[n][m] = l == 7 ? -1 : l;
+                                    rf.mfmv_ref2idx[n][m] = l == n_refs ? -1 : l;
                                     const int d1 = rf.mfmv_ref2cur[n];
                                     const int d2 = diff2 + 31U < 63U ? diff2 : 0;
                                     const int dv = div_mult[imin(abs(d2), 31)];
@@ -1091,7 +1097,7 @@ static void check_load_tmvs_refs_fn(const Dav2dRefmvsDSPContext *const c) {
                         int res = check_tip_proj(c_dst_proj, stride, a_dst_proj, stride,
                                                  imax(0, col_start8 - sample_step),
                                                  col_end8_check, h8, sample_step, 0);
-                        for (int n = 0; n < 7 && !res; n++) {
+                        for (int n = 0; n < n_refs && !res; n++) {
                             res |= check_tip_traj(c_dst_traj[n], stride, a_dst_traj[n], stride,
                                                   imax(0, col_start8 - sample_step),
                                                   col_end8_check, h8, sample_step);
@@ -1110,6 +1116,16 @@ static void check_load_tmvs_refs_fn(const Dav2dRefmvsDSPContext *const c) {
                             }
                         }
                     }
+                    // benchmark with all 7 references
+                    for (int n = n_refs; n < 7; n++) {
+                        c_dst_traj[n] = c_dst_traj_mem[n];
+                        a_dst_traj[n] = a_dst_traj_mem[n];
+                        for (int k = 0; k < 3; k++) {
+                            c_dst_map[k][n] = c_dst_map_mem[k][n];
+                            a_dst_map[k][n] = a_dst_map_mem[k][n];
+                        }
+                    }
+                    frm_hdr.n_ref_frames = rf.n_refs = 7;
                     rf.iw8 = rf.ih8 = 256;
                     bench_new(&rf, alternate(c_dst_proj, a_dst_proj), stride,
                               alternate(c_dst_traj, a_dst_traj),

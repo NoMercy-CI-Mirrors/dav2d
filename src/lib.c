@@ -683,7 +683,8 @@ void dav2d_flush(Dav2dContext *const c) {
         for (unsigned n = 0, next = c->frame_thread.next; n < c->n_fc; n++, next++) {
             if (next == c->n_fc) next = 0;
             Dav2dFrameContext *const f = &c->fc[next];
-            dav2d_decode_frame_exit(f, -1);
+            if (f->n_tile_data) // frame in flight
+                dav2d_decode_frame_exit(f, -1);
             f->n_tile_data = 0;
             f->task_thread.retval = 0;
             f->frame_thread.scheduled = 0;

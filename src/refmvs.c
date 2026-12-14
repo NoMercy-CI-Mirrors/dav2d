@@ -1139,7 +1139,7 @@ void dav2d_refmvs_tile_sbrow_init(refmvs_tile *const rt,
     const ptrdiff_t off3 = rf->have_frame_threading ? (sby * sbsz8) * rf->rp_stride :
                            (sbsz8 + 2) * off1 + 2 * rf->rp_stride;
     rt->rp_proj = &rf->rp_proj[off3 >> 5];
-    for (int n = 0; n < 7; n++)
+    for (int n = 0; n < rf->n_refs; n++)
         rt->rp_traj[n] = &rf->rp_traj[n][off2];
     rt->ra = &rf->ra[off1];
     rt->rf = rf;
@@ -1852,7 +1852,7 @@ static void load_tmvs_refs_c(const refmvs_frame *const rf,
     }
     if (rf->mv_traj) {
         const int mask = mfmv_sbsz8 - 1;
-        for (int n = 0; n < 7 /*rf->frm_hdr->n_ref_frames*/; n++) {
+        for (int n = 0; n < rf->n_refs; n++) {
             union tmv *tj = rp_traj[n];
             for (int y = row_start8; y < row_end8; y += sample_step) {
                 for (int x = col_start8; x < col_end8; x += sample_step)
@@ -2028,7 +2028,7 @@ void dav2d_refmvs_load_tmvs(const Dav2dRefmvsDSPContext *dsp,
     union tmv *rp_traj[7];
     refmvs_traj_map *rp_map[3][7];
     if (rf->mv_traj) {
-        for (int n = 0; n < 7 /*rf->frm_hdr->n_ref_frames*/; n++) {
+        for (int n = 0; n < rf->n_refs; n++) {
             rp_traj[n] = &rf->rp_traj[n][offset];
             for (int k = -1; k <= +1; k++)
                 rp_map[k + 1][n] = &rf->rp_map[k + 1][n][offset];
@@ -2052,7 +2052,7 @@ void dav2d_refmvs_load_tmvs(const Dav2dRefmvsDSPContext *dsp,
     }
     if (sample_step > 1) {
         if (rf->mv_traj) {
-            for (int n = 0; n < rf->frm_hdr->n_ref_frames; n++)
+            for (int n = 0; n < rf->n_refs; n++)
                 dsp->fill_gap_traj(rp_traj[n], stride, col_start8, col_end8, h8);
         }
         dsp->fill_gap_proj(rp_proj, stride, col_start8, col_end8, h8);
@@ -2138,6 +2138,7 @@ int dav2d_refmvs_init_frame(refmvs_frame *const rf,
     rf->seq_hdr = seq_hdr;
     rf->mv_traj = seq_hdr->mv_traj && frm_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_OUTPUT;
     rf->frm_hdr = frm_hdr;
+    rf->n_refs = frm_hdr->n_ref_frames;
     rf->iw8 = (frm_hdr->width + 7) >> 3;
     rf->ih8 = (frm_hdr->height + 7) >> 3;
     rf->iw4 = rf->iw8 << 1;

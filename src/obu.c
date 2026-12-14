@@ -1343,9 +1343,6 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
         }
     }
 
-    for (int i = 0; i < 7; i++)
-        hdr->gmv.m[i] = dav2d_default_wm_params;
-
     int explicit_ref_frame_map;
     if (IS_INTER_OR_SWITCH(hdr)) {
         explicit_ref_frame_map = obu_type == DAV2D_OBU_BRIDGE ? 0 :
@@ -1403,8 +1400,10 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
             printf("]: off=%td\n", (gb->ptr - init_ptr) * 8 - gb->bits_left);
 #endif
         }
-        for (int n = 0; n < hdr->n_ref_frames; n++)
+        for (int n = 0; n < hdr->n_ref_frames; n++) {
             if (c->invalid_refs & (1 << hdr->refidx[n])) goto error;
+            hdr->gmv.m[n] = dav2d_default_wm_params;
+        }
 
         // FIXME bru
 
