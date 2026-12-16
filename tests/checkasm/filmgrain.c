@@ -370,12 +370,13 @@ static void check_fguv_sbrow(const Dav2dFilmGrainDSPContext *const dsp) {
                                     luma_src[y * PXSTRIDE(lstride) + x] &= bitdepth_max;
                             }
 
+                            const int lw = (w << ss_x) - (rnd() & ss_x);
                             CLEAR_PIXEL_RECT(c_dst);
                             CLEAR_PIXEL_RECT(a_dst);
-                            call_ref(c_dst, src, stride, fg_data, seed, w, scaling,
+                            call_ref(c_dst, src, stride, fg_data, seed, lw, scaling,
                                      grain_lut[1], h, row_num, luma_src, lstride,
                                      uv_pl, is_identity HIGHBD_TAIL_SUFFIX);
-                            call_new(a_dst, src, stride, fg_data, seed, w, scaling,
+                            call_new(a_dst, src, stride, fg_data, seed, lw, scaling,
                                      grain_lut[1], h, row_num, luma_src, lstride,
                                      uv_pl, is_identity HIGHBD_TAIL_SUFFIX);
 
@@ -394,7 +395,7 @@ static void check_fguv_sbrow(const Dav2dFilmGrainDSPContext *const dsp) {
                             luma_src[y * PXSTRIDE(lstride) + x] &= bitdepth_max;
                         }
                     }
-                    bench_new(a_dst, src, stride, fg_data, seed, 64 >> ss_x, scaling, grain_lut[1], bs >> ss_y,
+                    bench_new(a_dst, src, stride, fg_data, seed, 64, scaling, grain_lut[1], bs >> ss_y,
                               1, luma_src, lstride, uv_pl, is_identity HIGHBD_TAIL_SUFFIX);
                 }
             }

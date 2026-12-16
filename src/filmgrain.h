@@ -69,7 +69,7 @@ typedef decl_fgy_slice_fn(*fgy_slice_fn);
  * 32x32 or 16x16 blocks, depending on data->block_size */
 #define decl_fguv_slice_fn(name) \
 void (name)(pixel *dst_row, const pixel *src_row, ptrdiff_t stride, \
-            const Dav2dFilmGrainData *data, unsigned seed, size_t pw, \
+            const Dav2dFilmGrainData *data, unsigned seed, size_t lpw, \
             const uint8_t scaling[SCALING_SIZE], \
             const entry grain_lut[][GRAIN_WIDTH], int bh, int row_num, \
             const pixel *luma_row, ptrdiff_t luma_stride, \

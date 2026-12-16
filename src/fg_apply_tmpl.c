@@ -169,11 +169,9 @@ void bitfn(dav2d_apply_grain_row)(const Dav2dFilmGrainDSPContext *const dsp,
     // Synthesize grain for the affected planes
     const Dav2dFilmGrainData *const data = out->fgm;
     const int ss_y = in->p.layout == DAV2D_PIXEL_LAYOUT_I420;
-    const int ss_x = in->p.layout != DAV2D_PIXEL_LAYOUT_I444;
-    const int cpw = (out->p.w + ss_x) >> ss_x;
     const int is_id = data->mc_identity;
     const int bs = 16 << data->block_size;
-    pixel *const luma_src =
+    const pixel *const luma_src =
         ((pixel *) in->data[0]) + row * bs * PXSTRIDE(in->stride[0]);
 #if BITDEPTH != 8
     const int bitdepth_max = (1 << out->p.bpc) - 1;
@@ -195,21 +193,12 @@ void bitfn(dav2d_apply_grain_row)(const Dav2dFilmGrainDSPContext *const dsp,
 
     const int bh = (imin(out->p.h - row * bs, bs) + ss_y) >> ss_y;
 
-    // extend padding pixels
-    if (out->p.w & ss_x) {
-        pixel *ptr = luma_src;
-        for (int y = 0; y < bh; y++) {
-            ptr[out->p.w] = ptr[out->p.w - 1];
-            ptr += PXSTRIDE(in->stride[0]) * ((ptrdiff_t)1 << ss_y);
-        }
-    }
-
     const ptrdiff_t uv_off = row * bs * PXSTRIDE(out->stride[1]) >> ss_y;
     if (data->chroma_scaling_from_luma) {
         for (int pl = 0; pl < 2; pl++)
             dsp->fguv_slice[in->p.layout - 1](((pixel *) out->data[1 + pl]) + uv_off,
                                               ((const pixel *) in->data[1 + pl]) + uv_off,
-                                              in->stride[1], data, seed, cpw,
+                                              in->stride[1], data, seed, out->p.w,
                                               scaling[0], grain_lut[1 + pl],
                                               bh, row, luma_src, in->stride[0],
                                               pl, is_id HIGHBD_TAIL_SUFFIX);
@@ -218,7 +207,7 @@ void bitfn(dav2d_apply_grain_row)(const Dav2dFilmGrainDSPContext *const dsp,
             if (data->num_points[1 + pl])
                 dsp->fguv_slice[in->p.layout - 1](((pixel *) out->data[1 + pl]) + uv_off,
                                                   ((const pixel *) in->data[1 + pl]) + uv_off,
-                                                  in->stride[1], data, seed, cpw,
+                                                  in->stride[1], data, seed, out->p.w,
                                                   scaling[1 + pl], grain_lut[1 + pl],
                                                   bh, row, luma_src, in->stride[0],
                                                   pl, is_id HIGHBD_TAIL_SUFFIX);

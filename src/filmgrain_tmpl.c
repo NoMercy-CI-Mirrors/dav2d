@@ -287,12 +287,13 @@ static NOINLINE void
 fguv_slice_c(pixel *const dst_row, const pixel *const src_row,
              const ptrdiff_t stride, const Dav2dFilmGrainData *const data,
              const unsigned in_seed,
-             const size_t pw, const uint8_t scaling[SCALING_SIZE],
+             const size_t lpw, const uint8_t scaling[SCALING_SIZE],
              const entry grain_lut[][GRAIN_WIDTH], const int bh,
              const int row_num, const pixel *const luma_row,
              const ptrdiff_t luma_stride, const int uv, const int is_id,
              const int sx, const int sy HIGHBD_DECL_SUFFIX)
 {
+    const size_t pw = (lpw + sx) >> sx;
     const int rows = 1 + (data->overlap_flag && row_num > 0);
     const int bitdepth_min_8 = bitdepth_from_max(bitdepth_max) - 8;
     const int grain_ctr = 128 << bitdepth_min_8;
@@ -350,11 +351,11 @@ fguv_slice_c(pixel *const dst_row, const pixel *const src_row,
         };
 
 #define add_noise_uv(x, y, grain)                                                    \
-            const int lx = (bx + x) << sx;                                           \
+            const size_t lx = (bx + x) << sx;                                        \
             const int ly = y << sy;                                                  \
             const pixel *const luma = luma_row + ly * PXSTRIDE(luma_stride) + lx;    \
             pixel avg = luma[0];                                                     \
-            if (sx)                                                                  \
+            if (sx && lx + 1 < lpw)                                                  \
                 avg = (avg + luma[1] + 1) >> 1;                                      \
             const pixel *const src = src_row + (y) * PXSTRIDE(stride) + (bx + (x));  \
             pixel *const dst = dst_row + (y) * PXSTRIDE(stride) + (bx + (x));        \
@@ -420,7 +421,7 @@ fguv_slice_c(pixel *const dst_row, const pixel *const src_row,
 
 #define fguv_ss_fn(nm, ss_x, ss_y) \
 static decl_fguv_slice_fn(fguv_slice_##nm##_c) { \
-    fguv_slice_c(dst_row, src_row, stride, data, seed, pw, scaling, grain_lut, \
+    fguv_slice_c(dst_row, src_row, stride, data, seed, lpw, scaling, grain_lut, \
                  bh, row_num, luma_row, luma_stride, uv_pl, is_id, ss_x, ss_y \
                  HIGHBD_TAIL_SUFFIX); \
 }
