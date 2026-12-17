@@ -663,7 +663,7 @@ static inline void splat_tworef_mv(DB_ONLY(const int depth)
     const int opfl = b->inter_mode >= OPFL_NEARMV_NEARMV;
     const int refinemv = b->refine_mv && b->comp_type == COMP_INTER_AVG;
     refmvs_temporal_block *t_dst =
-        f->seq_hdr->ref_frame_mvs && (!opfl || !refinemv) ?
+        f->seq_hdr->ref_frame_mvs && !opfl && !refinemv ?
         &f->rf.rp[(t->by >> 1) * (t_stride >> 5) + (t->bx >> 6)] : NULL;
     union refpair t_ref;
     s_src.ref.ref[0] = t_ref.ref[t_swap] = b->ref.ref[0];
