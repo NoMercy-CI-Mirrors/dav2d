@@ -2293,6 +2293,8 @@ static int tip_pred(Dav2dTaskContext *const t,
 
     union mv (*rmv_line)[2][2] = &t->rmv[((t->by & 31) >> 1) * 16 + ((t->bx & 31) >> 1)];
     const unsigned sad8x8_thr = f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_REF ? 6 : 15;
+    const int has_sad_thr = opfl && (b->bs != BS_256x256 ||
+                                     f->frame_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_REF);
     const ptrdiff_t t_stride = f->rf.rp_stride;
     ptrdiff_t t_off = (t->by >> 1) * (t_stride >> 5) + (t->bx >> 6);
     const int t_swap = !!(f->rf.ref_flip & (1ULL << (ref.ref[0] * 8 + ref.ref[1])));
@@ -2306,13 +2308,10 @@ static int tip_pred(Dav2dTaskContext *const t,
             union tmv tmv = mvr->mv[off_x8];
             if (tmv.n == INVALID_TMV) tmv.n = 0;
             union mv (*const rmv)[2] = rmv_line[x >> 1], *const cmv = rmv[0];
-            int left[2], top[2];
             for (int i = 0; i <= is_bidir; i++) {
                 const mv tipmv = scale_tmv(tmv, f->rf.tip.sf[i]);
                 rmv[1][i].y = cmv[i].y = iclip(tipmv.y + b->mv[0].y, -0xffff, 0xffff);
                 rmv[1][i].x = cmv[i].x = iclip(tipmv.x + b->mv[0].x, -0xffff, 0xffff);
-                top[i] = t->by * 4 + y * 4 + (cmv[i].y >> 3) - 3;
-                left[i] = t->bx * 4 + x * 4 + (cmv[i].x >> 3) - 3;
             }
             if (!is_bidir) {
                 rmv[1][1] = rmv[1][0];
@@ -2323,11 +2322,13 @@ static int tip_pred(Dav2dTaskContext *const t,
                 // refinement
                 struct ref_window win[2];
                 for (int i = 0; i < 2; i++) {
+                    const int top = (t->by + y) * 4 + (cmv[i].y >> 3) - 3;
+                    const int left = (t->bx + x) * 4 + (cmv[i].x >> 3) - 3;
                     win[i] = (struct ref_window) {
-                        .top = iclip(top[i], 0, h - 1),
-                        .bottom = iclip(top[i] + 7 + step * 4, 1, h),
-                        .left = iclip(left[i], 0, w - 1),
-                        .right = iclip(left[i] + 7 + step * 4, 1, w),
+                        .top = iclip(top, 0, h - 1),
+                        .bottom = iclip(top + 7 + step * 4, 1, h),
+                        .left = iclip(left, 0, w - 1),
+                        .right = iclip(left + 7 + step * 4, 1, w),
                     };
                     mc_smvr(t, p[i], p_stride, step + 2, step + 2,
                             t->bx + x, t->by + y, cmv[i], refp[i], b, &win[i]);
@@ -2346,21 +2347,14 @@ static int tip_pred(Dav2dTaskContext *const t,
                     cmv[1].x -= 8 * dx;
                 } else dy = dx = 0;
                 union OpflMvDeltaBlock dd;
-                const unsigned sad = !opfl ||
-                    (b->bs == BS_256x256 &&
-                     f->frame_hdr->tip.frame_mode == DAV2D_TIP_FRAME_AS_REF) ? 0 :
-                    f->dsp->mc.sad8x8(&p[0][(4 + dy) * PXSTRIDE(p_stride) +
-                                            (4 + dx)], p_stride,
-                                      &p[1][(4 - dy) * PXSTRIDE(p_stride) +
-                                            (4 - dx)], p_stride
-                                      HIGHBD_CALL_SUFFIX);
-                if (sad >= sad8x8_thr) {
+                const pixel *const p0 = &p[0][(4 + dy) * PXSTRIDE(p_stride) + (4 + dx)];
+                const pixel *const p1 = &p[1][(4 - dy) * PXSTRIDE(p_stride) + (4 - dx)];
+                if (has_sad_thr &&
+                    f->dsp->mc.sad8x8(p0, p_stride, p1, p_stride
+                                      HIGHBD_CALL_SUFFIX) >= sad8x8_thr)
+                {
                     struct OpflRegressionData res[4];
-                    f->dsp->mc.opfl_refine_mv(res,
-                                              &p[0][(4 + dy) * PXSTRIDE(p_stride) +
-                                                    (4 + dx)], p_stride,
-                                              &p[1][(4 - dy) * PXSTRIDE(p_stride) +
-                                                    (4 - dx)], p_stride,
+                    f->dsp->mc.opfl_refine_mv(res, p0, p_stride, p1, p_stride,
                                               step * 4, step * 4, 8, d
                                               HIGHBD_CALL_SUFFIX);
                     opfl_mv_adj(res, &dd, d);
