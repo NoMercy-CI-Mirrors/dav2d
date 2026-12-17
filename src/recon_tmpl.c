@@ -1630,7 +1630,7 @@ static void mc(Dav2dTaskContext *const t,
                const int bx, const int by, const int pl,
                const mv mv, const Dav2dThreadPicture *const refp,
                const Av2Block *const b, const enum Dav2dFilterMode filter,
-               const int left, const int right, const int top, const int bottom)
+               const struct ref_window *const edge)
 {
     assert((dst8 != NULL) ^ (dst16 != NULL));
     const Dav2dFrameContext *const f = t->f;
@@ -1641,10 +1641,13 @@ static void mc(Dav2dTaskContext *const t,
     ptrdiff_t ref_stride = refp->p.stride[!!pl];
     const pixel *ref;
 
-    assert(left >= 0 && top >= 0 && left < right && top < bottom &&
-           right <= f->bw * 4 && bottom <= f->bh * 4);
+    assert(edge->left >= 0 && edge->top >= 0 && edge->left < edge->right &&
+           edge->top < edge->bottom && edge->right <= f->bw * 4 &&
+           edge->bottom <= f->bh * 4);
 
     if (refp->p.p.w == f->cur.p.p.w && refp->p.p.h == f->cur.p.p.h) {
+        const int left = edge->left, right = edge->right;
+        const int top = edge->top, bottom = edge->bottom;
         const int mx = mvx & (15 >> !ss_hor), my = mvy & (15 >> !ss_ver);
         const int dx = bx * h_mul + (mvx >> (3 + ss_hor));
         const int dy = by * v_mul + (mvy >> (3 + ss_ver));
@@ -1753,29 +1756,34 @@ static void mc_smvr(Dav2dTaskContext *const t,
                     const int bw4, const int bh4,
                     const int bx, const int by,
                     const mv mv, const Dav2dThreadPicture *const refp,
-                    const Av2Block *const b, const int left, const int top)
+                    const Av2Block *const b, const struct ref_window *const edge)
 {
     const Dav2dFrameContext *const f = t->f;
-    const int w = f->bw * 4, h = f->bh * 4;
+    const int w = f->bw * 4;
     const int bw = bw4 * 4, bh = bh4 * 4;
 
     assert((bw4 == 4 || bw4 == 6) && (bh4 == 4 || bh4 == 6));
-    assert(left == bx * 4 + (mv.x >> 3) - 3 && top == by * 4 + (mv.y >> 3) - 3);
     assert(refp->p.p.w == f->cur.p.p.w && refp->p.p.h == f->cur.p.p.h);
+#ifndef NDEBUG
+    const int h = f->bh * 4;
+    const int left = bx * 4 + (mv.x >> 3) - 3, top = by * 4 + (mv.y >> 3) - 3;
+    assert(edge->left == iclip(left, 0, w - 1) &&
+           edge->right == iclip(left + bw - 1, 1, w) &&
+           edge->top == iclip(top, 0, h - 1) &&
+           edge->bottom == iclip(top + bh - 1, 1, h));
+#endif
 
-    if (left > 0 && left + 31 <= w && top >= 0 && top + bh - 1 <= h) {
+    if (edge->left > 0 && edge->left + 31 <= w && edge->bottom - edge->top == bh - 1) {
         const ptrdiff_t ref_stride = refp->p.stride[0];
         f->dsp->mc.put_bilin_clamp(dst8, dst_stride,
                                    ((const pixel *) refp->p.data[0]) +
-                                       top * PXSTRIDE(ref_stride) + left,
+                                       edge->top * PXSTRIDE(ref_stride) + edge->left,
                                    ref_stride, bw, bh, mv.x & 7, mv.y & 7
                                    HIGHBD_CALL_SUFFIX);
     } else {
         mc(t, dst8, NULL, dst_stride, bw4, bh4, bx, by, 0,
            (union mv) { .y = mv.y - 32, .x = mv.x - 32 }, refp, b,
-           DAV2D_FILTER_BILINEAR,
-           iclip(left, 0, w - 1), iclip(left + bw - 1, 1, w),
-           iclip(top, 0, h - 1), iclip(top + bh - 1, 1, h));
+           DAV2D_FILTER_BILINEAR, edge);
     }
 }
 
@@ -1789,10 +1797,12 @@ static void mc_opfl(Dav2dTaskContext *const t,
                     const int bw4, const int bh4, const int bx4, const int by4,
                     const mv mv, const Dav2dThreadPicture *const refp,
                     const enum Dav2dFilterMode filter,
-                    const int left, const int right, const int top, const int bottom)
+                    const struct ref_window *const edge)
 {
     const Dav2dFrameContext *const f = t->f;
     assert(refp->p.p.w == f->cur.p.p.w && refp->p.p.h == f->cur.p.p.h);
+    const int left = edge->left, right = edge->right;
+    const int top = edge->top, bottom = edge->bottom;
     const int mvx = mv.x, mvy = mv.y;
     ptrdiff_t ref_stride = refp->p.stride[0];
     const pixel *ref;
@@ -2311,10 +2321,17 @@ static int tip_pred(Dav2dTaskContext *const t,
             scaleup_8pel_mv_for_chroma(rmv[1], f->cur.p.p.layout);
             if (opfl || refine) {
                 // refinement
-                for (int i = 0; i < 2; i++)
+                struct ref_window win[2];
+                for (int i = 0; i < 2; i++) {
+                    win[i] = (struct ref_window) {
+                        .top = iclip(top[i], 0, h - 1),
+                        .bottom = iclip(top[i] + 7 + step * 4, 1, h),
+                        .left = iclip(left[i], 0, w - 1),
+                        .right = iclip(left[i] + 7 + step * 4, 1, w),
+                    };
                     mc_smvr(t, p[i], p_stride, step + 2, step + 2,
-                            t->bx + x, t->by + y, cmv[i], refp[i], b,
-                            left[i], top[i]);
+                            t->bx + x, t->by + y, cmv[i], refp[i], b, &win[i]);
+                }
                 int dy, dx;
                 if (refine) {
                     struct OpflOffset o;
@@ -2357,10 +2374,7 @@ static int tip_pred(Dav2dTaskContext *const t,
                 for (int i = 0; i < 2; i++)
                     mc_opfl(t, &tmp[i][y * bw4 * 16 + x * 4], bw4 * 4, step, step,
                             t->bx + x, t->by + y, cmv[i], refp[i], b->filter,
-                            iclip(left[i], 0, w - 1),
-                            iclip(left[i] + 7 + step * 4, 1, w),
-                            iclip(top[i], 0, h - 1),
-                            iclip(top[i] + 7 + step * 4, 1, h));
+                            &win[i]);
                 const union mv dmv[2] = {
                     [0] = { .y = (cmv[0].y + (dd.d[0].y > 0)) >> 1,
                             .x = (cmv[0].x + (dd.d[0].x > 0)) >> 1 },
@@ -2380,7 +2394,7 @@ static int tip_pred(Dav2dTaskContext *const t,
                        tmp ? &tmp[i][off_y + x * 4] : NULL, stride,
                        step, step, t->bx + x, t->by + y, 0,
                        cmv[i], refp[i], b, b->filter,
-                       0, f->bw * 4, 0, f->bh * 4);
+                       &f->clamp_edge[0]);
                 update_temporal(f, t_off, off_x8, t_stride, step >> 1,
                                 step >> 1, ref, cmv, t_swap);
                 if (bacp)
@@ -2445,10 +2459,17 @@ static int opfl_pred(Dav2dTaskContext *const t,
         if (refine) {
             for (int x = 0; x < w4; x += sw4) {
                 const ptrdiff_t off_x8 = (bx4 + x) >> 1;
-                for (int n = 0; n < 2; n++)
+                struct ref_window win[2];
+                for (int n = 0; n < 2; n++) {
+                    win[n] = (struct ref_window) {
+                        .top = iclip(top[n], 0, h - 1),
+                        .bottom = iclip(top[n] + 4 * sh4 + 7, 1, h),
+                        .left = iclip(left[n], 0, w - 1),
+                        .right = iclip(left[n] + 4 * sw4 + 7, 1, w),
+                    };
                     mc_smvr(t, p[n], p_stride, sw4 + 2, sh4 + 2,
-                            t->bx + x, t->by + y, b->mv[n], refp[n], b,
-                            left[n], top[n]);
+                            t->bx + x, t->by + y, b->mv[n], refp[n], b, &win[n]);
+                }
                 struct OpflOffset o;
                 f->dsp->mc.sad_refine_mv(p[0], p_stride, p[1], p_stride,
                                          sw4 * 4, sh4 * 4, b->refine_mv == 2,
@@ -2476,11 +2497,7 @@ static int opfl_pred(Dav2dTaskContext *const t,
                             for (int i = 0; i < 2; i++)
                                 mc_opfl(t, &tmp[i][((y + by) * bw4 * 4 + x + bx) * 4],
                                         bw4 * 4, bs, bs, t->bx + x + bx, t->by + y + by,
-                                        mv[i], refp[i], b->filter,
-                                        iclip(left[i], 0, w - 1),
-                                        iclip(left[i] + sw4 * 4 + 7, 1, w),
-                                        iclip(top[i], 0, h - 1),
-                                        iclip(top[i] + sh4 * 4 + 7, 1, h));
+                                        mv[i], refp[i], b->filter, &win[i]);
                             const union mv dmv[2] = {
                                 [0] = { .y = (mv[0].y + (dd[0].d[0].y > 0)) >> 1,
                                         .x = (mv[0].x + (dd[0].d[0].x > 0)) >> 1 },
@@ -2506,11 +2523,7 @@ static int opfl_pred(Dav2dTaskContext *const t,
                     for (int i = 0; i < 2; i++)
                         mc(t, NULL, &tmp[i][(y * 4 * bw4 + x) * 4], bw4 * 4,
                            sw4, sh4, t->bx + x, t->by + y, 0,
-                           mv[i], refp[i], b, b->filter,
-                           iclip(left[i], 0, w - 1),
-                           iclip(left[i] + sw4 * 4 + 7, 1, w),
-                           iclip(top[i], 0, h - 1),
-                           iclip(top[i] + sh4 * 4 + 7, 1, h));
+                           mv[i], refp[i], b, b->filter, &win[i]);
                     update_temporal(f, t_off, off_x8, t_stride, sw4 >> 1, sh4 >> 1,
                                     b->ref, mv, t_swap);
                     if (bacp)
@@ -2527,7 +2540,7 @@ static int opfl_pred(Dav2dTaskContext *const t,
             for (int n = 0; n < 2; n++)
                 mc(t, p[n], NULL, p_stride, bw4, sh4, t->bx, t->by + y,
                    0, b->mv[n], refp[n], b, DAV2D_FILTER_BILINEAR,
-                   0, w, 0, h);
+                   &f->clamp_edge[0]);
             struct OpflRegressionData res[2 * 8];
             f->dsp->mc.opfl_refine_mv(res, p[0], p_stride, p[1], p_stride,
                                       bw4 * 4, sh4 * 4, bs * 4, d
@@ -2551,14 +2564,17 @@ static int opfl_pred(Dav2dTaskContext *const t,
                     mv[0].x = b->mv[0].x * 2 + ddl->d[0].x;
                     mv[1].y = b->mv[1].y * 2 + ddl->d[1].y;
                     mv[1].x = b->mv[1].x * 2 + ddl->d[1].x;
-                    for (int i = 0; i < 2; i++)
+                    for (int i = 0; i < 2; i++) {
+                        const struct ref_window win = {
+                            .top = iclip(top[i] + by * 4, 0, h - 1),
+                            .bottom = iclip(top[i] + by * 4 + 7 + 8, 1, h),
+                            .left = iclip(left[i] + bx * 4, 0, w - 1),
+                            .right = iclip(left[i] + bx * 4 + 7 + 8, 1, w),
+                        };
                         mc_opfl(t, &tmp[i][((y + by) * bw4 * 4 + bx) * 4],
                                 bw4 * 4, bs, bs, t->bx + bx, t->by + y + by,
-                                mv[i], refp[i], b->filter,
-                                iclip(left[i] + bx * 4, 0, w - 1),
-                                iclip(left[i] + bx * 4 + 7 + 8, 1, w),
-                                iclip(top[i] + by * 4, 0, h - 1),
-                                iclip(top[i] + by * 4 + 7 + 8, 1, h));
+                                mv[i], refp[i], b->filter, &win);
+                    }
                     if (bs > 1) {
                         const union mv dmv[2] = {
                             [0] = { .y = (mv[0].y + (ddl->d[0].y > 0)) >> 1,
@@ -2674,7 +2690,7 @@ static void rmv_uvpred(Dav2dTaskContext *const t,
                     mc(t, &dst[pl][x * 4 >> ss_hor], NULL, stride,
                        rw4, rh4, t->cbx + x, t->cby + y,
                        1 + pl, mv, &f->refp[ref.ref[0]], b,
-                       b->filter, 0, f->bw * 4 >> ss_hor, 0, f->bh * 4 >> ss_ver);
+                       b->filter, &f->clamp_edge[1]);
                 continue;
             }
             const union mv *const wmv = tip ? rmv[1] : bmv;
@@ -3514,7 +3530,7 @@ int bytefn(dav2d_recon_b)(Dav2dTaskContext *const t, DB_ONLY(const int depth)
     if (b->intrabc) {
         mc(t, dst, NULL, f->cur.p.stride[0], bw4, bh4, t->bx, t->by, 0,
            b->mv[0], &f->cur, b, DAV2D_FILTER_BILINEAR,
-           0, f->bw * 4, 0, f->bh * 4);
+           &f->clamp_edge[0]);
         if (b->morph_pred)
             bawp(t, f->frame_hdr->segmentation.lossless[b->seg_id],
                  1, b->mv[0], dst, f->cur.p.stride[0],
@@ -3542,7 +3558,7 @@ int bytefn(dav2d_recon_b)(Dav2dTaskContext *const t, DB_ONLY(const int depth)
             } else {
                 mc(t, dst, NULL, f->cur.p.stride[0], bw4, bh4,
                    t->bx, t->by, 0, b->mv[0], refp, b, b->filter,
-                   0, f->bw * 4, 0, f->bh * 4);
+                   &f->clamp_edge[0]);
             }
             if (b->bawp[0]) {
                 bawp(t, f->frame_hdr->segmentation.lossless[b->seg_id],
@@ -3581,7 +3597,7 @@ int bytefn(dav2d_recon_b)(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                     } else {
                         mc(t, NULL, tmp[i], bw4 * 4, bw4, bh4, t->bx, t->by, 0,
                            b->mv[i], refp, b, b->filter,
-                           0, f->bw * 4, 0, f->bh * 4);
+                           &f->clamp_edge[0]);
                     }
                     if (0 && BLOCK_TO_DEBUG && DEBUG_B_PIXELS)
                         ac_dump(tmp[i], bw4 * 4, bh4 * 4, "y-single-pred");
@@ -3970,7 +3986,7 @@ chroma: {}
             mc(t, ((pixel *)f->cur.p.data[1 + pl]) + uvdstoff, NULL,
                stride, cbw4, cbh4, t->cbx, t->cby, 1 + pl,
                b->mv[0], &f->cur, b, DAV2D_FILTER_BILINEAR,
-               0, f->bw * 4 >> ss_hor, 0, f->bh * 4 >> ss_ver);
+               &f->clamp_edge[1]);
             // FIXME morph_pred?
             if (0 && BLOCK_TO_DEBUG && DEBUG_B_PIXELS)
                 hex_dump(((pixel *) f->cur.p.data[1 + pl]) + uvdstoff,
@@ -3995,7 +4011,7 @@ chroma: {}
                     mc(t, ((pixel *) f->cur.p.data[1 + pl]) + uvoff + (x * 4 >> ss_hor),
                        NULL, stride, sdim[0], sdim[1], t->cbx + x, t->cby + y,
                        1 + pl, mv, refp, b2, b2->filter,
-                       0, f->bw * 4 >> ss_hor, 0, f->bh * 4 >> ss_ver);
+                       &f->clamp_edge[1]);
                 }
                 const unsigned m2 = ((1 << sdim[0]) - 1) << x;
                 for (int yy = y; yy < y + sdim[1]; yy++)
@@ -4037,7 +4053,7 @@ chroma: {}
             } else {
                 mc(t, dst, NULL, stride,
                    cbw4, cbh4, t->cbx, t->cby, 1 + pl, b->mv[0], refp, b,
-                   b->filter, 0, f->bw * 4 >> ss_hor, 0, f->bh * 4 >> ss_ver);
+                   b->filter, &f->clamp_edge[1]);
             }
             if (b->bawp[1]) {
                 bawp(t, lossless, 1, b->mv[0], dst, f->cur.p.stride[1],
@@ -4102,7 +4118,7 @@ chroma: {}
                         mc(t, NULL, tmp[i], cbw4 * 4 >> ss_hor, cbw4, cbh4,
                            t->cbx, t->cby, 1 + pl, b->mv[i],
                            refp, b, b->filter,
-                           0, f->bw * 4 >> ss_hor, 0, f->bh * 4 >> ss_ver);
+                           &f->clamp_edge[1]);
                     }
                 }
                 switch (b->comp_type) {

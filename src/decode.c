@@ -5822,6 +5822,13 @@ int dav2d_submit_frame(Dav2dContext *const c) {
                                      BS_256x256 }[f->frame_hdr->sbsz];
     f->bw = ((f->frame_hdr->width + 7) >> 3) << 1;
     f->bh = ((f->frame_hdr->height + 7) >> 3) << 1;
+    f->clamp_edge[0] = (struct ref_window) {
+        .top = 0, .bottom = f->bh * 4, .left = 0, .right = f->bw * 4,
+    };
+    f->clamp_edge[1] = (struct ref_window) {
+        .top = 0, .bottom = f->bh * 4 >> f->ss_ver,
+        .left = 0, .right = f->bw * 4 >> f->ss_hor,
+    };
     f->sb256w = (f->bw + 63) >> 6;
     f->sb256h = (f->bh + 63) >> 6;
     f->sb64h = (f->bh + 15) >> 4;
