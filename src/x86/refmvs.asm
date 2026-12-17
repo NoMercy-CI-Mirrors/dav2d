@@ -57,15 +57,13 @@ pw_warp_off_w16bot: times 2 dw 1, -1
                     times 4 dw 3, -1
 
 pd_65536_0_0_65536: dd 65536, 0, 0, 65536
-pd_m1_0: dd -1, 0
+pd_0_1: dd 0, 1
 
 pb_128: times 4 db 128
-pw_6: times 2 dw 6
-pw_7: times 2 dw 7
 pw_m128: times 2 dw -128
+pw_2080: times 2 dw 2080
 pd_2: dd 2
 pd_4: dd 4
-pd_131: dd 131
 pd_1024: dd 1024
 pd_0xffff: dd 0xffff
 pd_0x20000: dd 0x20000
@@ -262,6 +260,8 @@ cglobal splat_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, tref, 
     packssdw        m4, m4                          ; dword->word (and duplicate)
     vpbroadcastd    m6, [pd_1024]
     psrad           m5, 2                           ; mat[0-1] >> 2
+    vpbroadcastd   m12, [pw_2080]
+    psrlw          m11, m12, 7                      ; pw_16
 
     lea             r7, [splat_warpmv_avx2_table]
     movsxd          t0, [r7+t0*4+5*4]
@@ -272,39 +272,29 @@ cglobal splat_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, tref, 
 
 %macro WARP_LOOP_START 1 ; size
 .t%1_loop:
-    psrad           m7, m3, 31
-    psrad           m8, m4, 31                      ; -(mvx/yi < 0)
-    REPX {paddd x, m6}, m7, m8                      ; 1024 - (mvx/yi < 0)
-    paddd           m7, m3
-    paddd           m8, m4
-    REPX {psrad  x, 11}, m7, m8                     ; warpmv
-    REPX {pminsd x, m14}, m7, m8
-    REPX {pmaxsd x, m13}, m7, m8
+    pabsd           m9, m3
+    pabsd          m10, m4
+    REPX {paddd  x, m6 }, m9, m10
+    REPX {psrld  x, 11 }, m9, m10                   ; abs(warpmv)
+    REPX {pminsd x, m14}, m9, m10
+    psignd          m7, m9, m3
+    psignd          m8, m10, m4                     ; warpmv
     mova [rsp+0*mmsize], m7
     mova [rsp+1*mmsize], m8
-    pabsd           m9, m7
-    pabsd          m10, m8
     packssdw        m7, m8                          ; v [words]
-    vpbroadcastd    m8, [pd_131]
-    cvtdq2ps       m11, m9
-    cvtdq2ps       m12, m10
-    REPX {psrld   x, 23}, m11, m12                  ; extract exponent bits
-    REPX {psubusw x, m8}, m11, m12                  ; nbits=imax(log2(absv)-4, 0)
-    vpbroadcastd    m8, [pw_6]
-    vpsrlvd         m9, m11
-    vpsrlvd        m10, m12                         ; absv >> nbits [dwords]
-    packssdw       m11, m12                         ; nbits [words]
-    packssdw        m9, m10                         ; absv >> nbits [words]
-    pcmpgtw        m10, m11, m8
-    pxor            m8, m8
-    psllw          m11, 4                           ; 16*nbits
-    pcmpeqd        m10, m8                          ; nbits <= 6 for x+y comps
-    paddw           m9, m11
+    REPX {cvtdq2ps x, x}, m9, m10
+    REPX {psrld    x, 19}, m9, m10                  ; float exponent+4 mantissa msbs
+    packssdw        m9, m10
+    pabsw          m10, m7                          ; absv [words]
+    psubw           m9, m12                         ; quantize_mv_comp() if absv>=16
+    pminsw         m10, m11
+    pmaxsw          m9, m10                         ; quantize_mv_comp()
+    psrlw          m10, m9, 7                       ; absv >= 2048
+    pcmpgtd        m10, m13                         ; absv >= 2048 for x or y comp
     psignw          m9, m7
 
-    pcmpeqw         m7, m7
-    pblendvb        m8, m15, m9, m10                ; interleave -0x80 if invalid
-    pblendvb        m7, m7, m2, m10                 ; set ref to -1 if invalid
+    pblendvb        m8, m9, m15, m10                ; interleave -0x80 if invalid
+    por             m7, m2, m10                     ; set ref to -1 if invalid
     packsswb        m8, m7                          ; word->byte, and interleave refs
     punpcklwd       m7, m8, m8                      ; duplicate quantized warpmv
 %endmacro
@@ -312,7 +302,6 @@ cglobal splat_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, tref, 
 INIT_XMM avx2
 .t1:
     vpbroadcastd   m14, [pd_0xffff]
-    psubd          m13, m14
     vpbroadcastd   m15, [pw_m128]
     paddw           m3, [pw_warp_off_w8]
     pmaddwd         m3, m4
@@ -389,7 +378,6 @@ INIT_YMM avx2
 
 .t2:
     vpbroadcastd   m14, [pd_0xffff]
-    psubd          m13, m14
     vpbroadcastd   m15, [pw_m128]
     paddw           m3, [pw_warp_off_w16]
     pmaddwd         m3, m4
@@ -497,7 +485,6 @@ INIT_YMM avx2
 
 .t4:
     vpbroadcastd   m14, [pd_0xffff]
-    psubd          m13, m14
     vpbroadcastd   m15, [pw_m128]
     paddw           m3, [pw_warp_off_w32]
     pmaddwd         m3, m4
@@ -558,7 +545,7 @@ INIT_YMM avx2
     jg .t4_loop
     ; the last line needs to write out everything
     movq          xm10, [rsp+2*8]
-    movq          xm11, [rsp+3*8]
+    movq           xm8, [rsp+3*8]
 .t4_lastline:
     mova [sdstq+8*32-1*128*64], m9
     mova [sdstq+9*32-1*128*64], m1
@@ -567,24 +554,23 @@ INIT_YMM avx2
     jmp .t_end
 .t4_break:
     movq          xm10, [rsp+0*8]
-    movq          xm11, [rsp+1*8]
+    movq           xm8, [rsp+1*8]
     jmp .t4_lastline
 .t_bottom_chunk:
     vpblendd       m10, m0, m10, 00000011b
-    vpblendd       m11, m0, m11, 00000011b
+    vpblendd        m8, m0, m8, 00000011b
     mova  [sdstq-4*32], m10
     mova  [sdstq-3*32], m1
     mova  [sdstq-2*32], m10
     mova  [sdstq-1*32], m1
-    mova  [sdstq+0*32], m11
+    mova  [sdstq+0*32], m8
     mova  [sdstq+1*32], m1
-    mova  [sdstq+2*32], m11
+    mova  [sdstq+2*32], m8
     mova  [sdstq+3*32], m1
     ret
 
 .t8:
     vpbroadcastd   m14, [pd_0xffff]
-    psubd          m13, m14
     vpbroadcastd   m15, [pw_m128]
     paddw           m3, [pw_warp_off_w64]
     pmaddwd         m3, m4
@@ -627,15 +613,15 @@ INIT_YMM avx2
 
     lea          sdstq, [sdstq+4*32-1*128*64]
     movq          xm10, [rsp+0*8]
-    movq          xm11, [rsp+1*8]
+    movq           xm8, [rsp+1*8]
     call .t_bottom_chunk
     add          sdstq, 8*32
     movq          xm10, [rsp+4*8]
-    movq          xm11, [rsp+5*8]
+    movq           xm8, [rsp+5*8]
     call .t_bottom_chunk
     add          sdstq, 8*32
     movq          xm10, [rsp+2*8]
-    movq          xm11, [rsp+3*8]
+    movq           xm8, [rsp+3*8]
     call .t_bottom_chunk
     jmp .t_end
 
@@ -647,7 +633,6 @@ INIT_YMM avx2
     lea            r7d, [bw4q+toffq*2]
 %endif
     vpbroadcastd   m14, [pd_0xffff]
-    psubd          m13, m14
     vpbroadcastd   m15, [pw_m128]
     paddw           m3, [pw_warp_off_w64]
     pmaddwd         m3, m4
@@ -707,24 +692,24 @@ INIT_YMM avx2
     lea            t0d, [toffq*2]
     WARP_LOOP_START 16last
     vpermq          m8, m8, q3131
+    mova [tdstq+t0*2+32*0], m7
+    mova [tdstq+t0*1+32*4], xm8
     movq          xm10, [rsp+0*8]
-    movq          xm11, [rsp+1*8]
+    movq           xm8, [rsp+1*8]
     call .t_bottom_chunk
     add          sdstq, 8*32
     movq          xm10, [rsp+4*8]
-    movq          xm11, [rsp+5*8]
+    movq           xm8, [rsp+5*8]
     call .t_bottom_chunk
     add          sdstq, 8*32
     movq          xm10, [rsp+2*8]
-    movq          xm11, [rsp+3*8]
+    movq           xm8, [rsp+3*8]
     call .t_bottom_chunk
     add          sdstq, 8*32
     movq          xm10, [rsp+6*8]
-    movq          xm11, [rsp+7*8]
+    movq           xm8, [rsp+7*8]
     call .t_bottom_chunk
     add          sdstq, 8*32
-    mova [tdstq+t0*2+32*0], m7
-    mova [tdstq+t0*1+32*4], xm8
     paddd           m3, m5
     paddd           m4, m5
     add            t0d, 16
@@ -733,9 +718,9 @@ INIT_YMM avx2
     lea          sdstq, [sdstq-8*32-128*64]
     mova  [sdstq-2*32], m10
     mova  [sdstq-1*32], m1
-    mova  [sdstq+0*32], m11
+    mova  [sdstq+0*32], m8
     mova  [sdstq+1*32], m1
-    mova  [sdstq+2*32], m11
+    mova  [sdstq+2*32], m8
     mova  [sdstq+3*32], m1
 .t_end:
     RET
@@ -747,21 +732,22 @@ INIT_YMM avx2
 .fullpel:
     ; quantize mv
     vpbroadcastq    m0, [ssrcq+refmvs_block.lmv]
-    pabsd           m1, m0
-    cvtdq2ps        m2, m1
-    vpbroadcastd    m3, [pd_131]
-    psrld           m2, 23                          ; extract exponent bits
-    psubusw         m2, m3                          ; nbits=imax(log2(absv)-4, 0)
-    vpsrlvd         m1, m2                          ; absv >> nbits [dwords]
-    pslld           m3, m2, 4                       ; 16 * bits
-    paddd           m1, m3                          ; quantize_mv_comp()
-    psignd          m1, m0                          ; apply_sign(quantize_mv_comp())
-    vpbroadcastd    m3, [pw_7]
+    pabsd           m2, m0
+    packssdw        m0, m0                          ; v [words]
+    cvtdq2ps        m2, m2
+    vpbroadcastd    m3, [pw_2080]
+    psrld           m2, 19                          ; float exponent+4 mantissa msbs
+    pabsw           m1, m0                          ; absv [words]
     packssdw        m2, m2
-    packssdw        m1, m1
-    pcmpgtw         m3, m2
+    psubw           m2, m3                          ; quantize_mv_comp() if absv>=16
+    psrlw           m3, 7
+    pminsw          m1, m3
+    pmaxsw          m1, m2                          ; quantize_mv_comp()
+    psrlw           m3, m1, 7                       ; absv >= 2048
+    psignw          m1, m0                          ; apply_sign(quantize_mv_comp())
+    pxor            m2, m2
+    pcmpeqd         m3, m2                          ; absv < 2048 for x+y comps
     pcmpeqw         m2, m2
-    pcmpeqd         m3, m2, m3                      ; nbits <= 6 for x+y comps
     vpbroadcastd    m0, [pw_m128]
     pblendvb        m0, m1, m3
     vpbroadcastw    m1, trefm
@@ -943,10 +929,10 @@ INIT_YMM avx2
     %define GMV_END mangle(private_prefix %+ _splat_mv_avx2).spatial
 %endif
     movifnidn     matq, matmp
-    vpbroadcastd    m0, [pd_131]
+    vpbroadcastd    m0, [pw_2080]
     vpbroadcastw    m1, trefm
-    pxor          xm13, xm13
-    punpcklbw       m1, m13
+    pxor          xm12, xm12
+    punpcklbw       m1, m12
 
     vbroadcasti128  m5, [pd_65536_0_0_65536]
     vbroadcasti128  m4, [matq+8]                    ; mat[2-5]
@@ -958,7 +944,7 @@ INIT_YMM avx2
     packssdw        m4, m4                          ; dword->word (and duplicate)
     vpbroadcastd    m6, [pd_1024]
     psrad           m5, 2                           ; mat[0-1] >> 2
-    vpbroadcastd   m14, [pw_6]
+    psrlw          m14, m0, 7                       ; pw_16
     vpbroadcastd   m15, [pw_m128]
 
     lea             r6, [splat_warpmv_avx2_table]
@@ -970,55 +956,34 @@ INIT_YMM avx2
     shr           bh4d, 1
     jmp             r7
 
-%macro WARPGMV_LOOP_START 1-3 1, 1 ; size, have_min1 [in m2], have_zero [in m13]
+%macro WARPGMV_LOOP_START 1 ; size
 .gmv_t%1_loop:
-    psrad           m7, m3, 31
-    psrad           m8, m4, 31                      ; -(mvx/yi < 0)
-    REPX {paddd x, m6}, m7, m8                      ; 1024 - (mvx/yi < 0)
-    paddd           m7, m3
-    paddd           m8, m4
-    REPX {psrad x, 11}, m7, m8                      ; warpmv
+    pabsd           m9, m3
+    pabsd          m10, m4
+    packssdw        m7, m3, m4                      ; sign(v) [words]
+    REPX {paddd x, m6}, m9, m10
+    REPX {psrld x, 11}, m9, m10                     ; abs(warpmv)
     ; any clipped mv is INVALID_TRAJ so we can skip clipping
-    pabsd           m9, m7
-    pabsd          m10, m8
-    cvtdq2ps       m11, m9
-    cvtdq2ps       m12, m10
-    REPX {psrld   x, 23}, m11, m12                  ; extract exponent bits
-    REPX {psubusw x, m0}, m11, m12                  ; nbits=imax(log2(absv)-4, 0)
-    vpsrlvd         m9, m11
-    vpsrlvd        m10, m12                         ; absv >> nbits [dwords]
-    packssdw       m11, m12                         ; nbits [words]
-%if %3 == 0
-    pxor           m12, m12
-%endif
-    packssdw        m9, m10                         ; absv >> nbits [words]
-    packssdw        m7, m8                          ; v [words]
-    pcmpgtw        m10, m11, m14
-    psllw          m11, 4                           ; 16*nbits
-%if %3
-    pcmpeqd        m10, m13                         ; nbits <= 6 for x+y comps
-%else
-    pcmpeqd        m10, m12                         ; nbits <= 6 for x+y comps
-%endif
-    paddw           m9, m11
-%if %2 == 0
-    pcmpeqw        m11, m11
-%endif
+    cvtdq2ps        m8, m9
+    cvtdq2ps       m11, m10
+    packssdw        m9, m10                         ; absv [words]
+    REPX {psrld x, 19}, m8, m11                     ; float exponent+4 mantissa msbs
+    packssdw        m8, m11
+    pminsw          m9, m14
+    psubw           m8, m0                          ; quantize_mv_comp() if absv>=16
+    pmaxsw          m9, m8                          ; quantize_mv_comp()
+    psrlw          m10, m9, 7                       ; absv >= 2048
+    pcmpgtd        m10, m12                         ; absv >= 2048 for x or y comp
     psignw          m9, m7
 
-    pblendvb        m8, m15, m9, m10                ; interleave -0x80 if invalid
-%if %2
-    pblendvb        m7, m2, m1, m10                 ; set ref to -1 if invalid
-%else
-    pblendvb        m7, m11, m1, m10                ; set ref to -1 if invalid
-%endif
+    pblendvb        m8, m9, m15, m10                ; interleave -0x80 if invalid
+    por             m7, m1, m10                     ; set ref to -1 if invalid
     packsswb        m8, m7                          ; word->byte, and interleave refs
     punpcklwd       m7, m8, m8
 %endmacro
 
 INIT_XMM avx2
 .gmv_t1:
-    pcmpeqw         m2, m2
     paddw           m3, [pw_warp_off_w8]
     pmaddwd         m3, m4
     paddd           m3, m5
@@ -1052,7 +1017,6 @@ INIT_XMM avx2
 
 INIT_YMM avx2
 .gmv_t2:
-    pcmpeqw         m2, m2
     paddw           m3, [pw_warp_off_w16]
     pmaddwd         m3, m4
     paddd           m3, m5
@@ -1088,7 +1052,6 @@ INIT_YMM avx2
 
 .gmv_t4:
     paddw           m3, [pw_warp_off_w32]
-    pcmpeqw         m2, m2
     pmaddwd         m3, m4
     paddd           m3, m5
     vpbroadcastd    m7, [pd_4]
@@ -1113,7 +1076,6 @@ INIT_YMM avx2
     jmp GMV_END
 
 .gmv_t8:
-    pcmpeqw         m2, m2
     paddw           m3, [pw_warp_off_w64]
     pmaddwd         m3, m4
     paddd           m3, m5
@@ -1153,7 +1115,7 @@ INIT_YMM avx2
     paddd           m4, m3, m7
     mova           m13, m3
     lea            t0d, [toffq*2]
-    WARPGMV_LOOP_START 16, 0, 0
+    WARPGMV_LOOP_START 16
     vpermq          m8, m8, q3131
     mova [tdstq+t0*2+32*0], m7
     mova [tdstq+t0*1+32*4], xm8
@@ -1191,7 +1153,7 @@ cglobal splat_comp_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
     PUSH            r9
     %assign regs_used regs_used+2
 %endif
-    ALLOC_STACK mmsize*4, 16
+    ALLOC_STACK mmsize*5, 16
     DEFINE_ARGS sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
                 tref, mat1, mat2, tswap, wedge, wswap
     mov             r6, mat2mp
@@ -1215,9 +1177,15 @@ cglobal splat_comp_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
     punpcklqdq      m5, m8
     vpbroadcastd    m8, tswapm
     psubd          m14, m8
-    vpbroadcastd    m6, [pd_131]
+    vpbroadcastd    m6, [pw_2080]
+    psrlw          m11, m6, 7                       ; pw_16
     psrad           m5, 2                           ; mat[0-1] >> 2
-    vpbroadcastq    m2, wswapmp
+    vpbroadcastd   m12, [pd_0xffff]
+    vpbroadcastq    m2, [pd_0_1]
+    vpbroadcastd    m9, wswapm
+    pxor            m2, m9
+    mova [rsp+4*mmsize], m2
+    vpbroadcastd    m2, [pd_1024]
     ; set up dynamic increment for wedge pointer (4 if wedge!=NULL)
     mov             t0, wedgemp
 
@@ -1232,43 +1200,31 @@ cglobal splat_comp_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
 
 %macro CWARPMV_LOOP_START 1 ; size
 .t%1_loop:
-    vpbroadcastd    m9, [pd_1024]
-    psrad           m7, m3, 31
-    psrad           m8, m4, 31                      ; -(mvx/yi < 0)
-    REPX {paddd x, m9}, m7, m8                      ; 1024 - (mvx/yi < 0)
-    paddd           m7, m3
-    paddd           m8, m4
-    REPX {psrad x, 11}, m7, m8                     ; warpmv
-    pabsd           m9, m7
-    pabsd          m10, m8
-    cvtdq2ps       m11, m9
-    cvtdq2ps       m12, m10
-    REPX {psrld   x, 23}, m11, m12                  ; extract exponent bits
-    REPX {psubusw x, m6}, m11, m12                  ; nbits=imax(log2(absv)-4, 0)
-    vpsrlvd         m9, m11
-    vpsrlvd        m10, m12                         ; absv >> nbits [dwords]
-    packssdw       m11, m12                         ; nbits [words]
-    pxor           m12, m12
-    packssdw        m9, m10                         ; absv >> nbits [words]
+    pabsd           m9, m3
+    pabsd          m10, m4
+    REPX {paddd  x, m2 }, m9, m10
+    REPX {psrld  x, 11 }, m9, m10                   ; abs(warpmv)
 
     ; clip
-    vpbroadcastd   m10, [pd_0xffff]
-    REPX {pminsd x, m10}, m7, m8
-    psubd          m10, m12, m10
-    REPX {pmaxsd x, m10}, m7, m8
+    REPX {pminsd x, m12}, m9, m10
+    psignd          m7, m9, m3
+    psignd          m8, m10, m4                     ; warpmv
     ; write out to stack
     mova [rsp+0*mmsize], m7
     mova [rsp+1*mmsize], m8
-    vpbroadcastd   m10, [pw_6]
+    REPX {cvtdq2ps x, x}, m9, m10
+    REPX {psrld    x, 19}, m9, m10                  ; float exponent+4 mantissa msbs
+    packssdw        m9, m10
     packssdw        m7, m8                          ; v [words]
-    pcmpgtw        m10, m11, m10
-    psllw          m11, 4                           ; 16*nbits
-    pcmpeqd        m10, m12                         ; nbits <= 6 for x+y comps
-    paddw           m9, m11
-    pcmpeqw        m11, m11
+    pabsw          m10, m7                          ; absv [words]
+    psubw           m9, m6                          ; quantize_mv_comp() if absv>=16
+    pminsw         m10, m11
+    pmaxsw          m9, m10                         ; quantize_mv_comp()
+    psrlw          m10, m9, 7                       ; absv >= 2048
+    psignd         m10, m15                         ; <0 if absv >= 2048 for x or y comp
     psignw          m9, m7
 
-    pblendvb        m8, m15, m9, m10                ; interleave -0x80 if invalid
+    blendvps        m8, m9, m15, m10                ; interleave -0x80 if invalid
 
     pshufd          m9, m8, q2301
     vpblendvb       m8, m9, m14                     ; apply t_swap
@@ -1282,10 +1238,8 @@ cglobal splat_comp_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
     cmp             t0, 1024
     jl .t%1_no_wedge
     vpmovzxbq       m9, [t0]                        ; d [range: 0-2]
-    vpbroadcastq    m7, [pd_m1_0]
-    pxor            m9, m2                          ; d^wswap [range: 0-3]
-    psllq           m9, 5
-    vpsllvq         m9, m7, m9                      ; if wswap^d==0: 4xm1,4x0
+    pshufd          m9, m9, q2200
+    pcmpeqd         m9, [rsp+4*mmsize]              ; if wswap^d==0: 4xm1,4x0
                                                     ; if wswap^d==1: 4x0,4xm1
                                                     ; else:          0
     vpblendvb       m8, m15, m9                     ; mv w/ wedge-invalidation
@@ -1562,19 +1516,19 @@ cglobal splat_comp_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
     packsswb        m7, m8                          ; word->byte, and interleave refs
     vpermq          m7, m7, q3120
     packsswb       xm8, xm7, xm7
-    vpblendd        m9, m0, [rsp+0*16], 00001111b
-    vpblendd       m10, m0, [rsp+1*16], 00001111b
-    vpblendd       m11, m0, [rsp+2*16], 00001111b
-    vpblendd        m0, [rsp+3*16], 00001111b
     vextracti128 [tdstq+r1*2+32*0], m7, 1
     movq         [tdstq+r1*1+32*4], xm8
+    vpblendd        m9, m0, [rsp+0*16], 00001111b
+    vpblendd       m10, m0, [rsp+1*16], 00001111b
+    vpblendd        m8, m0, [rsp+2*16], 00001111b
+    vpblendd        m0, [rsp+3*16], 00001111b
     mova [sdstq+0*64+1*64*128+ 0], m9
     mova [sdstq+0*64+1*64*128+32], m1
     mova [sdstq+1*64+1*64*128+ 0], m9
     mova [sdstq+1*64+1*64*128+32], m1
-    mova [sdstq+2*64+1*64*128+ 0], m11
+    mova [sdstq+2*64+1*64*128+ 0], m8
     mova [sdstq+2*64+1*64*128+32], m1
-    mova [sdstq+3*64+1*64*128+ 0], m11
+    mova [sdstq+3*64+1*64*128+ 0], m8
     mova [sdstq+3*64+1*64*128+32], m1
     mova [sdstq+4*64+1*64*128+ 0], m10
     mova [sdstq+4*64+1*64*128+32], m1
@@ -1783,7 +1737,8 @@ cglobal splat_comp_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
 %endif
     movifnidn    mat1q, mat1mp
     mov             r6, mat2mp
-    vpbroadcastd    m0, [pd_131]
+    vpbroadcastd    m0, [pw_2080]
+    psrlw          m11, m0, 7                       ; pw_16
     vpbroadcastw    m1, trefm                       ; t_src.ref
     pxor          xm13, xm13
     punpcklbw       m1, m13
@@ -1806,7 +1761,9 @@ cglobal splat_comp_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
 .no_swap_t:
     vpbroadcastd    m6, [pd_1024]
     psrad           m5, 2                           ; mat[0-1] >> 2
-    vpbroadcastq    m2, wswapmp
+    vpbroadcastq    m2, [pd_0_1]
+    vpbroadcastd    m7, wswapm
+    pxor            m2, m7
     ; set up dynamic increment for wedge pointer (4 if wedge!=NULL)
     mov             t0, wedgemp
 
@@ -1819,49 +1776,27 @@ cglobal splat_comp_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
     shr           bh4d, 1
     jmp             r7
 
-%macro CWARPGMV_LOOP_START 1-3 1, 1 ; size, have_zero [in m13],
-                                    ; have pw_6 [in m14]
+%macro CWARPGMV_LOOP_START 1 ; size
 .gmv_t%1_loop:
-    psrad           m7, m3, 31
-    psrad           m8, m4, 31                      ; -(mvx/yi < 0)
-    REPX {paddd x, m6}, m7, m8                      ; 1024 - (mvx/yi < 0)
-    paddd           m7, m3
-    paddd           m8, m4
-    REPX {psrad x, 11}, m7, m8                     ; warpmv
+    pabsd           m9, m3
+    pabsd          m10, m4
+    packssdw        m7, m3, m4                      ; sign(v) [words]
+    REPX {paddd x, m6}, m9, m10
+    REPX {psrld x, 11}, m9, m10                     ; abs(warpmv)
     ; any clipped mv is INVALID_TRAJ so we can skip clipping
-    pabsd           m9, m7
-    pabsd          m10, m8
-    cvtdq2ps       m11, m9
+    cvtdq2ps        m8, m9
     cvtdq2ps       m12, m10
-    REPX {psrld   x, 23}, m11, m12                  ; extract exponent bits
-    REPX {psubusw x, m0}, m11, m12                  ; nbits=imax(log2(absv)-4, 0)
-    vpsrlvd         m9, m11
-    vpsrlvd        m10, m12                         ; absv >> nbits [dwords]
-    packssdw       m11, m12                         ; nbits [words]
-%if %2 == 0
-    pxor           m12, m12
-%endif
-    packssdw        m9, m10                         ; absv >> nbits [words]
-%if %3 == 0
-    vpbroadcastd   m10, [pw_6]
-%endif
-    packssdw        m7, m8                          ; v [words]
-%if %3
-    pcmpgtw        m10, m11, m14
-%else
-    pcmpgtw        m10, m11, m10
-%endif
-    psllw          m11, 4                           ; 16*nbits
-%if %2
-    pcmpeqd        m10, m13                         ; nbits <= 6 for x+y comps
-%else
-    pcmpeqd        m10, m12                         ; nbits <= 6 for x+y comps
-%endif
-    paddw           m9, m11
-    pcmpeqw        m11, m11
+    packssdw        m9, m10                         ; absv [words]
+    REPX {psrld x, 19}, m8, m12                     ; float exponent+4 mantissa msbs
+    packssdw        m8, m12
+    pminsw          m9, m11
+    psubw           m8, m0                          ; quantize_mv_comp() if absv>=16
+    pmaxsw          m9, m8                          ; quantize_mv_comp()
+    psrlw          m10, m9, 7                       ; absv >= 2048
+    psignd         m10, m15                         ; <0 if absv >= 2048 for x or y comp
     psignw          m9, m7
 
-    pblendvb        m8, m15, m9, m10                ; interleave -0x80 if invalid
+    blendvps        m8, m9, m15, m10                ; interleave -0x80 if invalid
 
     ; t0 is a pointer to the wedge array, but this pointer could be NULL.
     ; We unconditionally add to this pointer, the max index is in the [0,1024]
@@ -1872,10 +1807,8 @@ cglobal splat_comp_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
     cmp             t0, 1024
     jl .gmv_t%1_no_wedge
     vpmovzxbq       m9, [t0]                        ; d [range: 0-2]
-    vpbroadcastq    m7, [pd_m1_0]
-    pxor            m9, m2                          ; d^wswap [range: 0-3]
-    psllq           m9, 5
-    vpsllvq         m9, m7, m9                      ; if wswap^d==0: 4xm1,4x0
+    pshufd          m9, m9, q2200
+    pcmpeqd         m9, m2                          ; if wswap^d==0: 4xm1,4x0
                                                     ; if wswap^d==1: 4x0,4xm1
                                                     ; else:          0
     vpblendvb       m8, m15, m9                     ; mv w/ wedge-invalidation
@@ -1898,7 +1831,6 @@ cglobal splat_comp_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
 %endmacro
 
 .gmv_t1:
-    vpbroadcastd   m14, [pw_6]
     vpbroadcastd   m15, [pw_m128]
     paddw           m3, [pw_gcwarp_off_w8]
     pmaddwd         m3, m4
@@ -1936,7 +1868,6 @@ cglobal splat_comp_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
     jmp GMV_END
 
 .gmv_t2:
-    vpbroadcastd   m14, [pw_6]
     vpbroadcastd   m15, [pw_m128]
     paddw           m3, [pw_cwarp_off_w8]
     pmaddwd         m3, m4
@@ -1967,7 +1898,6 @@ cglobal splat_comp_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
     jmp GMV_END
 
 .gmv_t4:
-    vpbroadcastd   m14, [pw_6]
     vpbroadcastd   m15, [pw_m128]
     paddw           m3, [pw_gcwarp_off_w16]
     pmaddwd         m3, m4
@@ -2012,7 +1942,7 @@ cglobal splat_comp_warpmv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, \
     paddd           m4, m3, m7
     mova           m13, m3
     lea            t1d, [toffq*2]
-    CWARPGMV_LOOP_START 8, 0, 0
+    CWARPGMV_LOOP_START 8
     packsswb        m7, m8                          ; word->byte, and interleave refs
     vpermq          m7, m7, q3120
     packsswb       xm8, xm7, xm7
