@@ -254,7 +254,8 @@ typedef struct Dav2dRefmvsDSPContext {
     splat_comp_wedgemv_fn splat_comp_wedgemv;
     // update_temporal() writes w8 x h8 temporal blocks, starting at
     // t_dst->mv/ref[off_x8], from quantized mv pairs (in t_ref order, rows
-    // of 8) that each cover step x step (1 or 2) temporal blocks.
+    // of 8) that each cover step x step (1 or 2) temporal blocks. If w8 is
+    // clipped at the frame edge, it may write up to the next power of 2.
     update_temporal_fn update_temporal;
 
     // tip motion field & mv projection

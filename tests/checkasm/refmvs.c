@@ -1164,7 +1164,8 @@ static void check_update_temporal(const Dav2dRefmvsDSPContext *const c) {
                     int h = (h8 >> 1) + 1 + rnd() % (h8 - (h8 >> 1));
                     if (w > 1) w = (w + step - 1) & -step;
                     if (h > 1) h = (h + step - 1) & -step;
-                    const int off_x8 = rnd() % (32 - w + 1);
+                    const int w_pow2 = 1 << ulog2(2 * w - 1);
+                    const int off_x8 = rnd() % (32 - w_pow2 + 1);
                     for (int y = 0; y < 8; y++)
                         for (int j = 0; j < 8; j++)
                             for (int k = 0; k < 2; k++) {
@@ -1179,6 +1180,12 @@ static void check_update_temporal(const Dav2dRefmvsDSPContext *const c) {
                              w, h, step, t_ref);
                     call_new(a_dst, off_x8, 32, (const union mv (*)[8][2]) mv,
                              w, h, step, t_ref);
+                    for (int y = 0; y < h; y++) {
+                        memcpy(&c_dst[y].mv[off_x8 + w], &a_dst[y].mv[off_x8 + w],
+                               (w_pow2 - w) * sizeof(*c_dst->mv));
+                        memcpy(&c_dst[y].ref[off_x8 + w], &a_dst[y].ref[off_x8 + w],
+                               (w_pow2 - w) * sizeof(*c_dst->ref));
+                    }
                     if (memcmp(c_dst, a_dst, sizeof(c_dst)) && fail())
                         fprintf(stderr, "w8=%d h8=%d off_x8=%d\n", w, h, off_x8);
                 }

@@ -85,6 +85,7 @@ JMP_TABLE splat_warpmv_avx2, gmv_t1, gmv_t2, gmv_t4, gmv_t8, gmv_t16, gmv_t16, \
 JMP_TABLE splat_comp_warpmv_avx2, gmv_t1, gmv_t2, gmv_t4, gmv_t8, gmv_t8, gmv_t8, \
                                   t1, t2, t4, t8, t8, t8
 JMP_TABLE splat_comp_wedgemv_avx2, t1, t2, t4, t8
+JMP_TABLE update_temporal_avx2, s1_w1, s1_w2, s1_w4, s1_w8, s2_w1, s2_w2, s2_w4, s2_w8
 
 SECTION .text
 
@@ -2104,3 +2105,302 @@ cglobal splat_comp_wedgemv, 5, 8, 3, sdst, ssrc, tdst, toff, tstride, bw4, bh4, 
     jg .t8_loop
     WIN64_RESTORE_XMM
     jmp mangle(private_prefix %+ _splat_mv_avx2).spatial
+
+INIT_YMM avx2
+cglobal update_temporal, 5, 8, 14, mvdst, off, tstride, mv, w8, h8, step, ref
+    vpbroadcastw    xm4, refm
+    movifnidn       h8d, h8m
+    lea            refq, [mvdstq+offq*2+32*4]       ; &t_dst->ref[off_x8]
+    lea          mvdstq, [mvdstq+offq*4]            ; &t_dst->mv[off_x8]
+    pmovsxbd         m4, xm4                        ; ref[0,1]
+    sub            refq, mvdstq
+    lea        tstrideq, [tstrideq*3]
+    vpbroadcastd     m7, [pw_2080]
+    vpbroadcastd     m5, [pw_m128]
+    add        tstrideq, tstrideq                   ; (t_stride >> 5) * 192
+    psrlw            m6, m7, 7                      ; pw_16
+    pshufd           m9, m4, q2301                  ; ref[1,0]
+    pxor             m8, m8
+    lea             r6d, [w8q*2-1]
+    bsr             r6d, r6d                        ; clipped w8 is rounded up
+    mov             r1d, stepm
+    lea             r6d, [r6+r1*4-4]
+    lea              r1, [update_temporal_avx2_table]
+    movsxd           r6, [r1+r6*4]
+    add              r6, r1
+    DEFINE_ARGS mvdst, roff, tstride, mv, w8, h8, refoff2, refoff
+    jmp              r6
+.s1_w8:
+    movu            xm0, [mvq+16*0]
+    movu            xm1, [mvq+16*1]
+    vinserti128      m0, [mvq+16*2], 1
+    vinserti128      m1, [mvq+16*3], 1
+    movu           xm10, [mvq+16*4]
+    movu           xm11, [mvq+16*5]
+    vinserti128     m10, [mvq+16*6], 1
+    vinserti128     m11, [mvq+16*7], 1
+    call .quant
+    mova            m12, m2
+    mova            m13, m3
+    mova             m0, m10
+    mova             m1, m11
+    call .quant
+    packsswb        m12, m2
+    packssdw        m13, m3
+    vpermq           m2, m12, q3120                 ; qmvpair[8]
+    vextracti128    xm3, m13, 1
+    packsswb       xm13, xm3
+    pshufd          xm3, xm13, q3120                ; refpair[8]
+    movu       [mvdstq], m2
+    movu [mvdstq+refoffq], xm3
+    sub             mvq, -16*8
+    add          mvdstq, tstrideq
+    dec             h8d
+    jg .s1_w8
+    RET
+.s1_w4:
+    movu            xm0, [mvq+16*0]
+    movu            xm1, [mvq+16*1]
+    vinserti128      m0, [mvq+16*2], 1
+    vinserti128      m1, [mvq+16*3], 1
+    call .quant
+    vextracti128    xm0, m2, 1
+    packsswb        xm2, xm0                        ; qmvpair[4]
+    vextracti128    xm1, m3, 1
+    packssdw        xm3, xm1
+    packsswb        xm3, xm3                        ; refpair[4]
+    movu       [mvdstq], xm2
+    movq [mvdstq+refoffq], xm3
+    sub             mvq, -16*8
+    add          mvdstq, tstrideq
+    dec             h8d
+    jg .s1_w4
+    RET
+.s1_w2:
+    lea        refoff2q, [refoffq+tstrideq]
+.s1_w2_loop:
+    movu            xm0, [mvq+16*0]                 ; 2 rows
+    movu            xm1, [mvq+16*1]
+    vinserti128      m0, [mvq+16*8], 1
+    vinserti128      m1, [mvq+16*9], 1
+    call .quant
+    vextracti128    xm0, m2, 1
+    packsswb        xm2, xm0                        ; qmvpair[4]
+    vextracti128    xm1, m3, 1
+    packssdw        xm3, xm1
+    packsswb        xm3, xm3                        ; refpair[4]
+    movq       [mvdstq], xm2
+    movd [mvdstq+refoffq], xm3
+    dec             h8d
+    jz .s1_w2_end
+    movhps [mvdstq+tstrideq], xm2
+    pextrd [mvdstq+refoff2q], xm3, 1
+    add             mvq, 16*16
+    lea          mvdstq, [mvdstq+tstrideq*2]
+    dec             h8d
+    jg .s1_w2_loop
+.s1_w2_end:
+    RET
+.s1_w1:
+    lea        refoff2q, [refoffq+tstrideq]
+.s1_w1_loop:
+    movu            xm0, [mvq+16*0]                 ; 4 rows
+    movu            xm1, [mvq+16*8]
+    vinserti128      m0, [mvq+16*16], 1
+    vinserti128      m1, [mvq+16*24], 1
+    call .quant
+    vextracti128    xm0, m2, 1
+    packsswb        xm2, xm0                        ; qmvpair[4]
+    vextracti128    xm1, m3, 1
+    packssdw        xm3, xm1
+    packsswb        xm3, xm3                        ; refpair[4]
+    movd       [mvdstq], xm2
+    pextrw [mvdstq+refoffq], xm3, 0
+    cmp             h8d, 2
+    jl .s1_w1_end
+    pextrd [mvdstq+tstrideq], xm2, 1
+    pextrw [mvdstq+refoff2q], xm3, 1
+    je .s1_w1_end
+    lea          mvdstq, [mvdstq+tstrideq*2]
+    pextrd     [mvdstq], xm2, 2
+    pextrw [mvdstq+refoffq], xm3, 2
+    cmp             h8d, 4
+    jl .s1_w1_end
+    pextrd [mvdstq+tstrideq], xm2, 3
+    pextrw [mvdstq+refoff2q], xm3, 3
+    je .s1_w1_end
+    add             mvq, 16*32
+    lea          mvdstq, [mvdstq+tstrideq*2]
+    sub             h8d, 4
+    jmp .s1_w1_loop
+.s1_w1_end:
+    RET
+.s2_w8:
+    xor           roffd, roffd
+    cmp             h8d, 1
+    cmovg         roffq, tstrideq                   ; 0 if there is no second row
+    lea        refoff2q, [refoffq+roffq]
+.s2_w8_loop:
+    movu            xm0, [mvq+16*0]
+    movu            xm1, [mvq+16*1]
+    vinserti128      m0, [mvq+16*2], 1
+    vinserti128      m1, [mvq+16*3], 1
+    call .quant
+    packsswb         m2, m2
+    punpckldq        m2, m2                         ; qmvpair[4*2]
+    vextracti128    xm1, m3, 1
+    packssdw        xm3, xm1
+    packsswb        xm3, xm3
+    punpcklwd       xm3, xm3                        ; refpair[4*2]
+    movu       [mvdstq], m2
+    movu [mvdstq+roffq], m2
+    movu [mvdstq+refoffq], xm3
+    movu [mvdstq+refoff2q], xm3
+    sub             mvq, -16*8
+    lea          mvdstq, [mvdstq+tstrideq*2]
+    sub             h8d, 2
+    jg .s2_w8_loop
+    RET
+.s2_w4:
+    xor           roffd, roffd
+    cmp             h8d, 1
+    cmovg         roffq, tstrideq                   ; 0 if there is no second row
+    lea        refoff2q, [refoffq+roffq]
+.s2_w4_loop:
+    movu            xm0, [mvq+16*0]                 ; 2 rows
+    movu            xm1, [mvq+16*1]
+    vinserti128      m0, [mvq+16*8], 1
+    vinserti128      m1, [mvq+16*9], 1
+    call .quant
+    packsswb         m2, m2
+    punpckldq        m2, m2                         ; qmvpair[4*2]
+    vextracti128    xm1, m3, 1
+    packssdw        xm3, xm1
+    packsswb        xm3, xm3
+    punpcklwd       xm3, xm3                        ; refpair[4*2]
+    movu       [mvdstq], xm2
+    movu [mvdstq+roffq], xm2
+    movq [mvdstq+refoffq], xm3
+    movq [mvdstq+refoff2q], xm3
+    sub             h8d, 2
+    jle .s2_w4_end
+    vextracti128    xm2, m2, 1
+    lea          mvdstq, [mvdstq+tstrideq*2]
+    movu       [mvdstq], xm2
+    movu [mvdstq+tstrideq], xm2
+    movhps [mvdstq+refoffq], xm3
+    movhps [mvdstq+refoff2q], xm3
+    add             mvq, 16*16
+    lea          mvdstq, [mvdstq+tstrideq*2]
+    sub             h8d, 2
+    jg .s2_w4_loop
+.s2_w4_end:
+    RET
+.s2_w2:
+    xor           roffd, roffd
+    cmp             h8d, 1
+    cmovg         roffq, tstrideq                   ; 0 if there is no second row
+    lea        refoff2q, [refoffq+roffq]
+    movu            xm0, [mvq+16*0]                 ; 4 rows
+    movu            xm1, [mvq+16*8]
+    vinserti128      m0, [mvq+16*16], 1
+    vinserti128      m1, [mvq+16*24], 1
+    call .quant
+    packsswb         m2, m2
+    punpckldq        m2, m2                         ; qmvpair[4*2]
+    vextracti128    xm1, m3, 1
+    packssdw        xm3, xm1
+    packsswb        xm3, xm3
+    punpcklwd       xm3, xm3                        ; refpair[4*2]
+    movq       [mvdstq], xm2
+    movq [mvdstq+roffq], xm2
+    movd [mvdstq+refoffq], xm3
+    movd [mvdstq+refoff2q], xm3
+    sub             h8d, 2
+    jle .s2_w2_end
+    lea          mvdstq, [mvdstq+tstrideq*2]
+    movhps     [mvdstq], xm2
+    movhps [mvdstq+tstrideq], xm2
+    pextrd [mvdstq+refoffq], xm3, 1
+    pextrd [mvdstq+refoff2q], xm3, 1
+    sub             h8d, 2
+    jle .s2_w2_end
+    vextracti128    xm2, m2, 1
+    lea          mvdstq, [mvdstq+tstrideq*2]
+    movq       [mvdstq], xm2
+    movq [mvdstq+tstrideq], xm2
+    pextrd [mvdstq+refoffq], xm3, 2
+    pextrd [mvdstq+refoff2q], xm3, 2
+    sub             h8d, 2
+    jle .s2_w2_end
+    lea          mvdstq, [mvdstq+tstrideq*2]
+    movhps     [mvdstq], xm2
+    movhps [mvdstq+tstrideq], xm2
+    pextrd [mvdstq+refoffq], xm3, 3
+    pextrd [mvdstq+refoff2q], xm3, 3
+.s2_w2_end:
+    RET
+.s2_w1:
+    xor           roffd, roffd
+    cmp             h8d, 1
+    cmovg         roffq, tstrideq                   ; 0 if there is no second row
+    lea        refoff2q, [refoffq+roffq]
+    movu            xm0, [mvq+16*0]                 ; 4 rows
+    movu            xm1, [mvq+16*8]
+    vinserti128      m0, [mvq+16*16], 1
+    vinserti128      m1, [mvq+16*24], 1
+    call .quant
+    vextracti128    xm0, m2, 1
+    packsswb        xm2, xm0                        ; qmvpair[4]
+    vextracti128    xm1, m3, 1
+    packssdw        xm3, xm1
+    packsswb        xm3, xm3                        ; refpair[4]
+    movd       [mvdstq], xm2
+    movd [mvdstq+roffq], xm2
+    pextrw [mvdstq+refoffq], xm3, 0
+    pextrw [mvdstq+refoff2q], xm3, 0
+    sub             h8d, 2
+    jle .s2_w1_end
+    lea          mvdstq, [mvdstq+tstrideq*2]
+    pextrd     [mvdstq], xm2, 1
+    pextrd [mvdstq+tstrideq], xm2, 1
+    pextrw [mvdstq+refoffq], xm3, 1
+    pextrw [mvdstq+refoff2q], xm3, 1
+    sub             h8d, 2
+    jle .s2_w1_end
+    lea          mvdstq, [mvdstq+tstrideq*2]
+    pextrd     [mvdstq], xm2, 2
+    pextrd [mvdstq+tstrideq], xm2, 2
+    pextrw [mvdstq+refoffq], xm3, 2
+    pextrw [mvdstq+refoff2q], xm3, 2
+    sub             h8d, 2
+    jle .s2_w1_end
+    lea          mvdstq, [mvdstq+tstrideq*2]
+    pextrd     [mvdstq], xm2, 3
+    pextrd [mvdstq+tstrideq], xm2, 3
+    pextrw [mvdstq+refoffq], xm3, 3
+    pextrw [mvdstq+refoff2q], xm3, 3
+.s2_w1_end:
+    RET
+.quant:
+    pabsd            m2, m0
+    pabsd            m3, m1
+    packssdw         m0, m1                         ; v [words]
+    REPX {cvtdq2ps x, x}, m2, m3
+    REPX {psrld    x, 19}, m2, m3                   ; float exponent+4 mantissa msbs
+    packssdw         m2, m3
+    pabsw            m1, m0                         ; absv [words]
+    psubw            m2, m7                         ; quantize_mv_comp() if absv>=16
+    pminsw           m1, m6
+    pmaxsw           m2, m1                         ; quantize_mv_comp()
+    psrlw            m1, m2, 7                      ; absv >= 2048
+    psignw           m2, m0
+    pcmpeqd          m1, m8                         ; absv < 2048 for x+y comps
+    pblendvb         m2, m5, m2, m1                 ; -0x80 if invalid
+    pshufd           m0, m2, q2301
+    pblendvb         m2, m0, m2, m1                 ; if mv0 is invalid: mv[1,1]
+                                                    ; if mv1 is invalid: mv[0,0]
+    pblendvb         m3, m9, m4, m1                 ; same for ref
+    pcmpeqq          m1, m2, m5                     ; are both mvs invalid
+    por              m3, m1                         ; if so, ref = -1
+    ret
