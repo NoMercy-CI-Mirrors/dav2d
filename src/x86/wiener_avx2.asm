@@ -319,7 +319,9 @@ DEFINE_ARGS p, stride, left, lpf, lpf_bot, params, ll_mask, bw, bh, edge, \
 
 DEFINE_ARGS p, stride, left, top, mid, bot, ll_mask, bw, bh, edge, bx, \
             class_lut, tmp0, tmp1
+    call .setup_classifier
     call .setup_common
+    call .setup_features
     mov               pq, [Stk(p)]
     mov              bwd, [Stk(bw)]
 
@@ -328,6 +330,7 @@ DEFINE_ARGS p, stride, left, top, mid, bot, ll_mask, bw, bh, edge, bx, \
     lea             botq, [Stk(row_bufs) + BUF_STRIDE*8 + 8]
 .row_loop:
     call .setup_new_row
+    call .setup_new_row_features
 
     xor              bxd, bxd
 .col_loop:
@@ -397,6 +400,32 @@ DEFINE_ARGS p, stride, left, top, mid, bot, ll_mask, bw, bh, edge, bx, \
     punpckldq        m15, m10, m14
     punpckhdq        m10, m14
 
+    call .filter_32x4
+
+    inc         ll_maskq
+    add              bxd, 8
+    add               pq, 32
+    add             topq, 64
+    add             midq, 64
+    add             botq, 64
+    sub              bwd, 8
+    jg .col_loop
+
+    add         ll_maskq, 7
+    and         ll_maskq, ~1
+    mov               pq, [Stk(p)]
+    lea               pq, [pq+strideq*4]
+    mov             botq, [Stk(top)]
+    mov             topq, [Stk(mid)]
+    mov             midq, [Stk(bot)]
+    mov              bwd, [Stk(bw)]
+    dec              bhd
+    jg .row_loop
+
+    RET
+
+%assign call_depth 1
+.filter_32x4:
     ; TODO: Mask the stored values or mess with the indices or just use
     ;       branch prediction to skip this most of the time.
     ; Create an empty filter for lossless blocks
@@ -781,28 +810,8 @@ DEFINE_ARGS p, stride, left, top, mid, bot, ll_mask, bw, bh, edge, bx, \
 
     accum_groups 3, m3, m7, m0
     mova      [pq+tmp0q], m3
+    ret
 
-    inc         ll_maskq
-    add              bxd, 8
-    add               pq, 32
-    add             topq, 64
-    add             midq, 64
-    add             botq, 64
-    sub              bwd, 8
-    jg .col_loop
-
-    add         ll_maskq, 7
-    and         ll_maskq, ~1
-    mov               pq, [Stk(p)]
-    lea               pq, [pq+strideq*4]
-    mov             botq, [Stk(top)]
-    mov             topq, [Stk(mid)]
-    mov             midq, [Stk(bot)]
-    mov              bwd, [Stk(bw)]
-    dec              bhd
-    jg .row_loop
-
-    RET
 %assign call_depth 1
 .filters67:
     accum_pair m0, m1, [buf_addr(-1,-2)], [buf_addr( 1,-2)], m14, m15, \
@@ -865,7 +874,11 @@ DEFINE_ARGS p, stride, left, top, mid, bot, ll_mask, bw, bh, edge, stride3, \
 .bot_bak_done:
     mov             botq, [Stk(bot)]
     mov               pq, [Stk(p)]
+    ret
 
+.setup_new_row_features:
+    DEFINE_ARGS p, stride, left, top, mid, bot, ll_mask, bw, bh, edge, \
+                stride3, buf_stride, tmp, noskip_mask
     ; Compute skip features
     mov     noskip_maskq, [Stk(noskip_mask)]
 
@@ -1192,7 +1205,7 @@ DEFINE_ARGS p, stride, left, top, mid, bot, ll_mask, bw, bh, edge, bx
     ret
 
 %assign call_depth 1
-.setup_common:
+.setup_classifier:
 DEFINE_ARGS p, stride, left, lpf, lpf_bot, params, ll_mask, bw, h, edge, \
             stride3, qval_approx, noskip_mask
     mov     qval_approxq, [paramsq + WienerParams.qval_approx]
@@ -1234,7 +1247,9 @@ DEFINE_ARGS p, stride, left, lpf, lpf_bot, params, ll_mask, bw, h, edge, \
     accum_skips_row m3, m4, m5
     mova [Stk(s_row_buf)], m3
     mova [Stk(s_row_buf) + 32], m3
+    ret
 
+.setup_common:
     DEFINE_ARGS p, stride, left, lpf, lpf_bot, params, ll_mask, bw, h, edge, \
                 stride3, buf_stride, tmp
     ; TODO: try to avoid saving lpf/lpf_bottom
@@ -1274,7 +1289,9 @@ DEFINE_ARGS p, stride, left, lpf, lpf_bot, params, ll_mask, bw, h, edge, \
 
     lea             topq, [Stk(row_bufs) + 8]
     lea             midq, [Stk(row_bufs) + BUF_STRIDE*4 + 8]
+    ret
 
+.setup_features:
     ; Buffer the above left features for the first row
     movd             xm0, [buf_addr(-2,-2)]
     pinsrd           xm0, [buf_addr(-2,-1)], 1
@@ -1616,6 +1633,88 @@ DEFINE_ARGS p, stride, left, top, mid, bot, ll_mask, bw, bh, edge, stride3, \
     jmp .store_left
 
 %assign call_depth 0
+cglobal wiener_single_8bpc, 10, 13, 16, \
+                           0 - ((UserMultiFilterStk.size + 31) & ~31), \
+                           p, stride, left, top, mid, bot, ll_mask, bw, bh, \
+                           edge, tmp0, tmp1
+    shr              bwd, 2
+    shr              bhd, 2
+
+    ; edge |= ((edge & 3) == 3) << 6;
+    mov            tmp0d, edged
+    not            tmp0d
+    mov            tmp1d, edged
+    or             edged, 64
+    test           tmp0b, 3
+    cmovne         edged, tmp1d
+
+    mov        [Stk(bw)], bwd
+    mov         [Stk(p)], pq
+
+    DEFINE_ARGS p, stride, left, lpf, lpf_bot, params, ll_mask, bw, bh, edge, \
+                filter
+    mov          filterq, [paramsq + WienerParams.filters]
+    vbroadcasti128    m0, [filterq]
+    vpbroadcastd     xm3, [pb_128]
+    pxor             xm4, xm4
+    punpckhqdq       xm2, xm0, xm0
+    paddb            xm2, xm0
+    paddb            xm2, xm3
+    psadbw           xm2, xm4
+    movd             xm3, [pw_2176]
+    paddw            xm2, xm2
+    psubw            xm2, xm3, xm2
+    vpbroadcastw      m2, xm2
+    mova [Stk(center_tap)], m2
+
+    vbroadcasti128    m1, [pb_user_filter_shuf]
+    pshufb            m0, m1
+    punpckhwd         m1, m0, m0
+    punpckldq         m0, m0
+    punpckldq         m2, m1, m1
+    punpckhdq         m1, m1
+    mova [Stk(filters) + 32*0], m0
+    mova [Stk(filters) + 32*1], m2
+    mova [Stk(filters) + 32*2], m1
+
+    DEFINE_ARGS p, stride, left, top, mid, bot, ll_mask, bw, bh, edge
+    call m(wiener_multi_8bpc).setup_common
+    mov               pq, [Stk(p)]
+    mov              bwd, [Stk(bw)]
+
+    lea             botq, [Stk(row_bufs) + BUF_STRIDE*8 + 8]
+.row_loop:
+    call m(wiener_multi_8bpc).setup_new_row
+.col_loop:
+    mova             m11, [Stk(filters) + 32*0]
+    mova             m15, [Stk(filters) + 32*1]
+    mova             m10, [Stk(filters) + 32*2]
+    mova              m8, [Stk(center_tap)]
+    mova             m12, m11
+    call m(wiener_multi_8bpc).filter_32x4
+
+    inc         ll_maskq
+    add               pq, 32
+    add             topq, 64
+    add             midq, 64
+    add             botq, 64
+    sub              bwd, 8
+    jg .col_loop
+
+    add         ll_maskq, 7
+    and         ll_maskq, ~1
+    mov               pq, [Stk(p)]
+    lea               pq, [pq+strideq*4]
+    mov             botq, [Stk(top)]
+    mov             topq, [Stk(mid)]
+    mov             midq, [Stk(bot)]
+    mov              bwd, [Stk(bw)]
+    dec              bhd
+    jg .row_loop
+
+    RET
+
+%assign call_depth 0
 cglobal wiener_pretrained_8bpc, 10, 15, 16, \
                            0 - ((UserMultiFilterStk.size + 31) & ~31), \
                            p, stride, left, top, mid, bot, ll_mask, bw, bh, \
@@ -1640,7 +1739,9 @@ DEFINE_ARGS p, stride, left, lpf, lpf_bot, params, ll_mask, bw, bh, edge, \
 
 DEFINE_ARGS p, stride, left, top, mid, bot, ll_mask, bw, bh, edge, bx, \
             class_lut, tmp0, tmp1, filters
+    call m(wiener_multi_8bpc).setup_classifier
     call m(wiener_multi_8bpc).setup_common
+    call m(wiener_multi_8bpc).setup_features
     mov               pq, [Stk(p)]
     mov              bwd, [Stk(bw)]
 
@@ -1649,6 +1750,7 @@ DEFINE_ARGS p, stride, left, top, mid, bot, ll_mask, bw, bh, edge, bx, \
     lea             botq, [Stk(row_bufs) + BUF_STRIDE*8 + 8]
 .row_loop:
     call m(wiener_multi_8bpc).setup_new_row
+    call m(wiener_multi_8bpc).setup_new_row_features
 
     xor              bxd, bxd
 .col_loop:

@@ -30,6 +30,7 @@
 
 #define decl_wiener_filter_fns(ext) \
 decl_wiener_filter_fn(BF(dav2d_wiener_multi, ext)); \
+decl_wiener_filter_fn(BF(dav2d_wiener_single, ext)); \
 decl_wiener_filter_fn(BF(dav2d_wiener_pretrained, ext)); \
 decl_wiener_filter_uv_chroma_fn(BF(dav2d_wiener_uv_chroma, ext)); \
 decl_wiener_filter_uv_luma_fn(BF(dav2d_wiener_uv_luma_420, ext));
@@ -38,33 +39,6 @@ decl_gdf_prep_fn(BF(dav2d_gdf_prep, avx2));
 decl_gdf_add_fn(BF(dav2d_gdf_add, avx2));
 
 decl_wiener_filter_fns(avx2);
-
-#if BITDEPTH == 8
-// Placeholder implementation for single wiener filter
-union ZeroData {
-    uint8_t class_lut[1024];
-    WienerQValApproxData qval_approx;
-};
-static void BF(wiener_single, avx2)(pixel *p, const ptrdiff_t stride,
-                                    const pixel (*left)[8],
-                                    const pixel *lpf, const pixel *lpf_bottom,
-                                    const WienerParams *in_params,
-                                    const uint16_t (*ll_mask)[4],
-                                    const int w, const int h,
-                                    const enum LrEdgeFlags edges
-                                    HIGHBD_DECL_SUFFIX)
-{
-    const union ZeroData zero = { 0 };
-    uint16_t noskip_mask[16];
-    WienerParams params;
-    params.multi.noskip_mask = noskip_mask;
-    params.multi.qval_approx = &zero.qval_approx;
-    params.multi.filters.user = (const int8_t(*)[16]) in_params->single.filter;
-    params.multi.class_lut = zero.class_lut;
-    BF(dav2d_wiener_multi, avx2)(p, stride, left, lpf, lpf_bottom, &params,
-                                 ll_mask, w, h, edges HIGHBD_TAIL_SUFFIX);
-}
-#endif
 
 static ALWAYS_INLINE void loop_restoration_dsp_init_x86(Dav2dLoopRestorationDSPContext *const c) {
     const unsigned flags = dav2d_get_cpu_flags();
@@ -76,7 +50,7 @@ static ALWAYS_INLINE void loop_restoration_dsp_init_x86(Dav2dLoopRestorationDSPC
     c->gdf_add = BF(dav2d_gdf_add, avx2);
     c->pc_wiener = BF(dav2d_wiener_pretrained, avx2);
     c->ns_wiener_multi = BF(dav2d_wiener_multi, avx2);
-    c->ns_wiener_single = BF(wiener_single, avx2);
+    c->ns_wiener_single = BF(dav2d_wiener_single, avx2);
     c->wiener_uv_chroma = BF(dav2d_wiener_uv_chroma, avx2);
     c->wiener_uv_luma[2] = BF(dav2d_wiener_uv_luma_420, avx2);
 #endif
