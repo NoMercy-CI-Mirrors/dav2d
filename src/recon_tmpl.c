@@ -895,7 +895,7 @@ static int decode_coefs(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                 hi_cdf = NULL; \
                 lo_cdf.lf = ts->cdf.coef.base_uv_tok_lf; \
             } \
-            tok = 1 + dav2d_msac_decode_symbol_adapt4(&ts->msac, eob_cdf[ctx], 4); \
+            tok = 1 + dav2d_msac_decode_symbol_adapt8(&ts->msac, eob_cdf[ctx], 4); \
         } \
         unsigned rc; \
         unsigned x, y; \
