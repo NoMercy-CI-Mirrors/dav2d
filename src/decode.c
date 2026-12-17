@@ -236,6 +236,9 @@ static int neg_deinterleave(int diff, int ref, int max) {
     }
 }
 
+#define is_coded(x, y) \
+    ((t->is_coded[0][((y) >> 2) & 63] >> (((x) >> 2) & 63)) & 1)
+
 static void derive_warpmv(const Dav2dTaskContext *const t,
                           const int have_top, const int have_left,
                           const int bw4, const int bh4,
@@ -305,6 +308,7 @@ static void derive_warpmv(const Dav2dTaskContext *const t,
             t->bx + bw4 + !is_not_sb_boundary < t->ts->tiling.col_end &&
             (!(t->by & (f->sb_step - 1)) || // top sb boundary
              ((t->bx + bw4) & (f->sb_step - 1) && // right sb boundary
+              is_coded((t->bx + bw4) * 4, (t->by - 1) * 4) &&
               ra[(t->bx + bw4) & 127].mv[0].n != INVALID_MV));
     }
 
@@ -1009,8 +1013,6 @@ static int check_intrabc_mv(const Dav2dTaskContext *const t,
     const int vy = (use_cb ? t->cby : t->by) * 4, vh = vb_dim[1] * 4;
     const int bw = b_dim[0] * 4, bh = b_dim[1] * 4;
     const int sb_log2 = 6 + f->frame_hdr->sbsz;
-#define is_coded(x, y) \
-    ((t->is_coded[0][((y) >> 2) & 63] >> (((x) >> 2) & 63)) & 1)
     const int m = b->morph_pred;
     const int dx = b->mv[0].x >> 3, dy = b->mv[0].y >> 3;
     // interpolation borders are only on the right/bottom side
@@ -1493,6 +1495,11 @@ static int recon_b(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                (IS_INTER_OR_SWITCH(f->frame_hdr) || f->frame_hdr->allow_intrabc))
     {
         splat_intraref(f->c, f, t, bs, by4, bx4, bw4, bh4);
+    }
+    if (t->task_thread.pass == PASS_MVRES && has_luma) {
+        const uint64_t mask = (~0ULL >> (64 - bw4)) << bx4;
+        for (int y = 0; y < bh4; y++)
+            t->is_coded[0][by4 + y] |= mask;
     }
 
     if (t->task_thread.pass == PASS_MVRES) {
@@ -4852,8 +4859,8 @@ int dav2d_decode_tile_sbrow(Dav2dTaskContext *const t) {
         for (t->bx = ts->tiling.col_start;
              t->bx < ts->tiling.col_end; t->bx += sb_step)
         {
+            memset(t->is_coded, 0, sizeof(t->is_coded));
             if (t->task_thread.pass & PASS_RECON) {
-                memset(t->is_coded, 0, sizeof(t->is_coded));
                 t->lf_mask = f->lf.mask + (t->bx >> 6) + sb256y * f->sb256w;
                 t->a = f->a + tile_row * f->sb256w + (t->bx >> 6);
             }

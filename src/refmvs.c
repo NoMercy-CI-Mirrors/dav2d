@@ -656,6 +656,7 @@ void dav2d_refmvs_find(const refmvs_tile *const rt,
     const int maxx = (rf->iw4 - bx4 + 4) * 32;
     const int maxy = (rf->ih4 - by4 + 4) * 32;
     const int is_sb_boundary = !(by4 & (rf->sbsz - 1));
+#define is_coded(x4, y4) ((rt->is_coded[(y4) & 63] >> ((x4) & 63)) & 1)
     const int have_left = bx4 > rt->tile_col.start;
     const refmvs_block *const bml = have_left && bh4 == h4 ?
         &rt->r[((by4 + bh4 - 1) & 63) * 128 + ((bx4 - 1) & 127)] : NULL;
@@ -681,7 +682,9 @@ void dav2d_refmvs_find(const refmvs_tile *const rt,
             if (bw4 == w4) rmt = &rt->r[((by4 - 1) & 63) * 128 + ((bx4 + bw4 - 1) & 127)];
             if ((bx4 + bw4) & (rf->sbsz - 1) && bx4 + bw4 < rt->tile_col.end && bw4 <= 16) {
                 tr = &rt->r[((by4 - 1) & 63) * 128 + ((bx4 + bw4) & 127)];
-                if (tr->mv[0].n == INVALID_MV) tr = NULL; // not yet coded
+                // not yet coded, or intra
+                if (!is_coded(bx4 + bw4, by4 - 1) || tr->mv[0].n == INVALID_MV)
+                    tr = NULL;
             }
         }
     }
@@ -810,7 +813,8 @@ void dav2d_refmvs_find(const refmvs_tile *const rt,
 
     // bottom-left
     if (have_left && bh4 <= 16 && (by4 + bh4) & (rf->sbsz - 1) &&
-        by4 + bh4 < rt->tile_row.end)
+        by4 + bh4 < rt->tile_row.end &&
+        (!(bx4 & (rf->sbsz - 1)) || is_coded(bx4 - 1, by4 + bh4)))
     {
         const refmvs_block *const bl = &rt->r[((by4 + bh4) & 63) * 128 + ((bx4 - 1) & 127)];
         if (warp && cnt[1] < 4 && bl->mf & 2 && bl->ref.ref[0] == ref.ref[0]) {
@@ -1124,6 +1128,7 @@ void dav2d_refmvs_find(const refmvs_tile *const rt,
     }
 
     DEBUG_REFMV_printf("Final [%d|%d]\n", *cnt, warp ? cnt[1] : 0);
+#undef is_coded
 }
 
 void dav2d_refmvs_tile_sbrow_init(refmvs_tile *const rt,
@@ -1356,14 +1361,6 @@ void dav2d_refmvs_bank_add(refmvs_tile *const rt, const enum BlockSize bs,
 }
 
 void dav2d_refmvs_reset_sb(refmvs_tile *const rt, const int by, const int bx) {
-    // FIXME should (eventually) be able to re-use is_coded
-    for (int y = by & 63; y < (by & 63) + rt->rf->sbsz; y++) {
-        for (int x = bx & 127; x < (bx & 127) + rt->rf->sbsz; x++) {
-            rt->r[y * 128 + x].mv[0].n = INVALID_MV;
-            rt->r[y * 128 + x].ref.pair = -1;
-        }
-    }
-
     const refmvs_frame *const rf = rt->rf;
     if (rf->seq_hdr->refmv_bank) {
         rt->bank.hits[0] = 0;

@@ -139,6 +139,7 @@ typedef struct refmvs_tile {
     union tmv *rp_traj[7];
     refmvs_block *ra, ra_tl;
     refmvs_block r[64 * 64 * 2]; // one sb may be enough? smaller sb sizes than 256x256?
+    const uint64_t *is_coded; // Dav2dTaskContext.is_coded[0]
     struct {
         int start, end;
     } tile_col, tile_row;
