@@ -2679,6 +2679,49 @@ static void splat_comp_wedgemv_c(refmvs_block *s_dst, refmvs_block *const s_src,
     } while (bh4 > 0);
 }
 
+static void update_temporal_c(refmvs_temporal_block *t_dst,
+                              const ptrdiff_t off_x8, const ptrdiff_t t_stride,
+                              const union mv (*const mv)[8][2], const int w8,
+                              const int h8, const int step,
+                              const union refpair t_ref)
+{
+    assert(step == 1 || step == 2);
+    assert(w8 > 0 && w8 <= 8 && off_x8 + w8 <= 32);
+    assert(h8 > 0 && h8 <= 8);
+    for (int y = 0; y < h8; y += step) {
+        union qmvpair *const mv_dst = &t_dst->mv[off_x8];
+        union refpair *const ref_dst = &t_dst->ref[off_x8];
+        for (int x = 0; x < w8; x += step) {
+            const union mv *const src = mv[y >> (step - 1)][x >> (step - 1)];
+            union qmvpair t_mv = { .mv = { quantize_mv(src[0]), quantize_mv(src[1]) } };
+            union refpair ref = t_ref;
+            if (t_mv.mv[0].n == INVALID_TRAJ) {
+                if (t_mv.mv[1].n == INVALID_TRAJ) {
+                    ref.pair = -1;
+                } else {
+                    t_mv.mv[0] = t_mv.mv[1];
+                    ref.ref[0] = ref.ref[1];
+                }
+            } else if (t_mv.mv[1].n == INVALID_TRAJ) {
+                t_mv.mv[1] = t_mv.mv[0];
+                ref.ref[1] = ref.ref[0];
+            }
+            mv_dst[x] = t_mv;
+            ref_dst[x] = ref;
+            if (step == 2 && x + 1 < w8) {
+                mv_dst[x + 1] = t_mv;
+                ref_dst[x + 1] = ref;
+            }
+        }
+        t_dst += t_stride >> 5;
+        if (step == 2 && y + 1 < h8) {
+            memcpy(&t_dst->mv[off_x8], mv_dst, w8 * sizeof(*mv_dst));
+            memcpy(&t_dst->ref[off_x8], ref_dst, w8 * sizeof(*ref_dst));
+            t_dst += t_stride >> 5;
+        }
+    }
+}
+
 #if HAVE_ASM && ARCH_X86
 #include "src/x86/refmvs.h"
 #endif
@@ -2688,6 +2731,7 @@ COLD void dav2d_refmvs_dsp_init(Dav2dRefmvsDSPContext *const c) {
     c->splat_warpmv = splat_warpmv_c;
     c->splat_comp_warpmv = splat_comp_warpmv_c;
     c->splat_comp_wedgemv = splat_comp_wedgemv_c;
+    c->update_temporal = update_temporal_c;
 
     c->load_tmvs_refs = load_tmvs_refs_c;
     c->tip_projection = tip_projection_c;

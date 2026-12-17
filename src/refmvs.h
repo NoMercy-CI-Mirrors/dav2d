@@ -193,6 +193,12 @@ void (name)(refmvs_block *s_dst, refmvs_block *s_src, \
             const uint8_t *wedge, intptr_t w_mask)
 typedef decl_splat_comp_wedgemv_fn(*splat_comp_wedgemv_fn);
 
+#define decl_update_temporal_fn(name) \
+void (name)(refmvs_temporal_block *t_dst, ptrdiff_t off_x8, \
+            ptrdiff_t t_stride, const union mv (*mv)[8][2], int w8, int h8, \
+            int step, union refpair t_ref)
+typedef decl_update_temporal_fn(*update_temporal_fn);
+
 #define decl_load_tmvs_refs_fn(name) \
 void (name)(const refmvs_frame *rf, \
             refmvs_sngl_mv_block *rp_proj, \
@@ -246,6 +252,10 @@ typedef struct Dav2dRefmvsDSPContext {
     // splat_comp_warpmv(). Based on wedges, one reference can be eliminated
     // per 8x8 block in the temporal buffer. Spatial is same as splat_mv().
     splat_comp_wedgemv_fn splat_comp_wedgemv;
+    // update_temporal() writes w8 x h8 temporal blocks, starting at
+    // t_dst->mv/ref[off_x8], from quantized mv pairs (in t_ref order, rows
+    // of 8) that each cover step x step (1 or 2) temporal blocks.
+    update_temporal_fn update_temporal;
 
     // tip motion field & mv projection
     load_tmvs_refs_fn load_tmvs_refs;

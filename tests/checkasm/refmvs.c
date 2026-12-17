@@ -1136,6 +1136,58 @@ static void check_load_tmvs_refs_fn(const Dav2dRefmvsDSPContext *const c) {
     report("load_tmvs_refs");
 }
 
+static int gen_tmv_comp(void) {
+    static const int16_t edge[] = { 0, 15, 16, 31, 32, 2047, 2048, 2049, 2175, 2176 };
+    switch (rnd() & 3) {
+    case 0: return (rnd() & 1 ? -1 : 1) * edge[rnd() % 10];
+    case 1: return gen_mv(12, 3);
+    default: return gen_mv(18, 3);
+    }
+}
+
+static void check_update_temporal(const Dav2dRefmvsDSPContext *const c) {
+    refmvs_temporal_block c_dst[8], a_dst[8];
+    union mv mv[8][8][2];
+
+    declare_func(void, refmvs_temporal_block *t_dst, ptrdiff_t off_x8,
+                 ptrdiff_t t_stride, const union mv (*mv)[8][2], int w8, int h8,
+                 int step, union refpair t_ref);
+
+    for (int step = 1; step <= 2; step++)
+        for (int w8 = 1; w8 <= 8; w8 <<= 1)
+            if (check_func(c->update_temporal, "update_temporal_%dx%d_w%d",
+                           step * 8, step * 8, w8 * 8))
+            {
+                union refpair t_ref;
+                for (int h8 = 1; h8 <= 8; h8 <<= 1) {
+                    int w = (w8 >> 1) + 1 + rnd() % (w8 - (w8 >> 1));
+                    int h = (h8 >> 1) + 1 + rnd() % (h8 - (h8 >> 1));
+                    if (w > 1) w = (w + step - 1) & -step;
+                    if (h > 1) h = (h + step - 1) & -step;
+                    const int off_x8 = rnd() % (32 - w + 1);
+                    for (int y = 0; y < 8; y++)
+                        for (int j = 0; j < 8; j++)
+                            for (int k = 0; k < 2; k++) {
+                                mv[y][j][k].x = gen_tmv_comp();
+                                mv[y][j][k].y = gen_tmv_comp();
+                            }
+                    t_ref.ref[0] = rnd() % 7;
+                    t_ref.ref[1] = rnd() & 1 ? t_ref.ref[0] : rnd() % 7;
+                    memset(c_dst, 0xa5, sizeof(c_dst));
+                    memset(a_dst, 0xa5, sizeof(a_dst));
+                    call_ref(c_dst, off_x8, 32, (const union mv (*)[8][2]) mv,
+                             w, h, step, t_ref);
+                    call_new(a_dst, off_x8, 32, (const union mv (*)[8][2]) mv,
+                             w, h, step, t_ref);
+                    if (memcmp(c_dst, a_dst, sizeof(c_dst)) && fail())
+                        fprintf(stderr, "w8=%d h8=%d off_x8=%d\n", w, h, off_x8);
+                }
+                bench_new(a_dst, 0, 32, (const union mv (*)[8][2]) mv,
+                          w8, w8, step, t_ref);
+            }
+    report("update_temporal");
+}
+
 void checkasm_check_refmvs(void) {
     Dav2dRefmvsDSPContext c;
     dav2d_refmvs_dsp_init(&c);
@@ -1146,6 +1198,7 @@ void checkasm_check_refmvs(void) {
     check_splat_warpmv(&c);
     check_splat_comp_warpmv(&c);
     check_splat_comp_wedgemv(&c);
+    check_update_temporal(&c);
 
     check_tip_projection_fn(&c);
     check_tip_fn(c.tip_fill_holes, "tip_fill_holes");

@@ -2131,42 +2131,6 @@ static ALWAYS_INLINE int get_mask(const Dav2dContext *const c,
     return 0;
 }
 
-static void update_temporal(const Dav2dFrameContext *const f,
-                            const ptrdiff_t t_off, const ptrdiff_t off_x8,
-                            const ptrdiff_t t_stride, const int w8,
-                            const int h8, const union refpair ref,
-                            const union mv mv[2], const int swap)
-{
-    if (!f->seq_hdr->ref_frame_mvs) return;
-
-    refmvs_temporal_block *t_dst = &f->rf.rp[t_off];
-    union refpair *const ref_dst = &t_dst->ref[off_x8];
-    ref_dst->ref[0] = ref.ref[swap];
-    ref_dst->ref[1] = ref.ref[!swap];
-    union qmvpair *const mv_dst = &t_dst->mv[off_x8];
-    mv_dst->mv[0] = quantize_mv(mv[swap]);
-    mv_dst->mv[1] = quantize_mv(mv[!swap]);
-    if (mv_dst->mv[0].n == INVALID_TRAJ) {
-        if (mv_dst->mv[1].n == INVALID_TRAJ) {
-            ref_dst->pair = -1;
-        } else {
-            mv_dst->mv[0] = mv_dst->mv[1];
-            ref_dst->ref[0] = ref_dst->ref[1];
-        }
-    } else if (mv_dst->mv[1].n == INVALID_TRAJ) {
-        mv_dst->mv[1] = mv_dst->mv[0];
-        ref_dst->ref[1] = ref_dst->ref[0];
-    }
-    if ((w8 | h8) == 1) return;
-    for (int y = 0; y < h8; y++) {
-        for (int x = !y; x < w8; x++) {
-            t_dst->mv[off_x8 + x].n = mv_dst->n;
-            t_dst->ref[off_x8 + x].pair = ref_dst->pair;
-        }
-        t_dst += t_stride >> 5;
-    }
-}
-
 union OpflMvDeltaBlock {
     struct OpflMvDelta {
         int8_t x, y;
@@ -2296,8 +2260,9 @@ static int tip_pred(Dav2dTaskContext *const t,
     const int has_sad_thr = opfl && (b->bs != BS_256x256 ||
                                      f->frame_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_REF);
     const ptrdiff_t t_stride = f->rf.rp_stride;
-    ptrdiff_t t_off = (t->by >> 1) * (t_stride >> 5) + (t->bx >> 6);
     const int t_swap = !!(f->rf.ref_flip & (1ULL << (ref.ref[0] * 8 + ref.ref[1])));
+    union mv t_mv[8][8][2];
+    const int t_step = step >> 1;
     const int x4e = t->bx >> 6, bx4 = t->bx & 63;
     for (int y = 0; y < h4; y += step, rmv_line += 16 * step >> 1) {
         const ptrdiff_t off_y8 =
@@ -2375,8 +2340,8 @@ static int tip_pred(Dav2dTaskContext *const t,
                     [1] = { .y = (cmv[1].y + (dd.d[1].y > 0)) >> 1,
                             .x = (cmv[1].x + (dd.d[1].x > 0)) >> 1 },
                 };
-                update_temporal(f, t_off, off_x8, t_stride, step >> 1, step >> 1,
-                                ref, dmv, t_swap);
+                t_mv[y >> t_step][x >> t_step][0] = dmv[t_swap];
+                t_mv[y >> t_step][x >> t_step][1] = dmv[!t_swap];
                 if (bacp)
                     have_bacp |= get_mask(f->c, mask, bw4 * 4, t->bx, x, t->by, y,
                                           cmv, 4, 4, step, step, w, h,
@@ -2389,8 +2354,8 @@ static int tip_pred(Dav2dTaskContext *const t,
                        step, step, t->bx + x, t->by + y, 0,
                        cmv[i], refp[i], b, b->filter,
                        &f->clamp_edge[0]);
-                update_temporal(f, t_off, off_x8, t_stride, step >> 1,
-                                step >> 1, ref, cmv, t_swap);
+                t_mv[y >> t_step][x >> t_step][0] = cmv[t_swap];
+                t_mv[y >> t_step][x >> t_step][1] = cmv[!t_swap];
                 if (bacp)
                     have_bacp |= get_mask(f->c, mask, bw4 * 4, t->bx, x, t->by, y,
                                           cmv, 3, 3, step, step, w, h,
@@ -2400,7 +2365,14 @@ static int tip_pred(Dav2dTaskContext *const t,
         }
         if (dst) dst += PXSTRIDE(stride) * 4 * step;
         if (tmp) off_y += stride * 4 * step;
-        t_off += (step >> 1) * (t_stride >> 5);
+    }
+    if (f->seq_hdr->ref_frame_mvs) {
+        const ptrdiff_t t_off = (t->by >> 1) * (t_stride >> 5) + (t->bx >> 6);
+        const union refpair t_ref = { .ref = { ref.ref[t_swap], ref.ref[!t_swap] } };
+        f->c->refmvs_dsp.update_temporal(&f->rf.rp[t_off], bx4 >> 1, t_stride, t_mv,
+                                         ((w4 + step - 1) & -step) >> 1,
+                                         ((h4 + step - 1) & -step) >> 1,
+                                         t_step, t_ref);
     }
     return bacp && have_bacp;
 }
@@ -2443,16 +2415,15 @@ static int opfl_pred(Dav2dTaskContext *const t,
 
     const int rmv_base = ((t->by & 31) >> 1) * 16 + ((t->bx & 31) >> 1);
     union mv (*rmv_line)[2][2] = &t->rmv[rmv_base];
-    const ptrdiff_t t_stride = f->rf.rp_stride;
-    ptrdiff_t t_off = (t->by >> 1) * (t_stride >> 5) + (t->bx >> 6);
     const int t_swap = !!(f->rf.ref_flip & (1ULL << (b->ref.ref[0] * 8 + b->ref.ref[1])));
+    union mv t_mv[8][8][2];
     const int sh4 = imin(4, bh4), sw4 = imin(4, bw4), bx4 = t->bx & 63;
+    const int t_step = opfl ? 1 : imax(sw4, sh4) >> 1;
     for (int y = 0; y < h4; y += sh4, rmv_line += 16 * sh4 >> 1) {
         int left[2] = { t->bx * 4 + (b->mv[0].x >> 3) - 3,
                         t->bx * 4 + (b->mv[1].x >> 3) - 3 };
         if (refine) {
             for (int x = 0; x < w4; x += sw4) {
-                const ptrdiff_t off_x8 = (bx4 + x) >> 1;
                 struct ref_window win[2];
                 for (int n = 0; n < 2; n++) {
                     win[n] = (struct ref_window) {
@@ -2498,9 +2469,8 @@ static int opfl_pred(Dav2dTaskContext *const t,
                                 [1] = { .y = (mv[1].y + (dd[0].d[1].y > 0)) >> 1,
                                         .x = (mv[1].x + (dd[0].d[1].x > 0)) >> 1 },
                             };
-                            update_temporal(f, t_off + !!by * (t_stride >> 5),
-                                            off_x8 + !!bx, t_stride, 1, 1,
-                                            b->ref, dmv, t_swap);
+                            t_mv[(y + by) >> 1][(x + bx) >> 1][0] = dmv[t_swap];
+                            t_mv[(y + by) >> 1][(x + bx) >> 1][1] = dmv[!t_swap];
                             if (bacp)
                                 have_bacp |= get_mask(f->c, mask, bw4 * 4, t->bx, x + bx,
                                                       t->by, y + by, mv, 4, 4, 2, 2,
@@ -2518,8 +2488,8 @@ static int opfl_pred(Dav2dTaskContext *const t,
                         mc(t, NULL, &tmp[i][(y * 4 * bw4 + x) * 4], bw4 * 4,
                            sw4, sh4, t->bx + x, t->by + y, 0,
                            mv[i], refp[i], b, b->filter, &win[i]);
-                    update_temporal(f, t_off, off_x8, t_stride, sw4 >> 1, sh4 >> 1,
-                                    b->ref, mv, t_swap);
+                    t_mv[y >> t_step][x >> t_step][0] = mv[t_swap];
+                    t_mv[y >> t_step][x >> t_step][1] = mv[!t_swap];
                     if (bacp)
                         have_bacp |= get_mask(f->c, mask, bw4 * 4, t->bx, x,
                                               t->by, y, mv, 3, 3, sw4, sh4,
@@ -2544,7 +2514,6 @@ static int opfl_pred(Dav2dTaskContext *const t,
             for (int by = 0; by < sh4; by += bs) {
                 const struct OpflRegressionData *r = r_line;
                 for (int bx = 0, xx = 0; bx < w4; bx += bs, r++, xx++) {
-                    const ptrdiff_t off_x8 = (bx4 + bx) >> 1;
                     opfl_mv_adj(r, ddl, d);
                     // for 8x8, the opfl blocksize is 4x4; 4:2:0 chroma only
                     // uses the first (top/left) one, 4:2:2 chroma uses the
@@ -2576,9 +2545,8 @@ static int opfl_pred(Dav2dTaskContext *const t,
                             [1] = { .y = (mv[1].y + (ddl->d[1].y > 0)) >> 1,
                                     .x = (mv[1].x + (ddl->d[1].x > 0)) >> 1 },
                         };
-                        update_temporal(f, t_off + !!by * (t_stride >> 5),
-                                        off_x8, t_stride, bs >> 1,
-                                        bs >> 1, b->ref, dmv, t_swap);
+                        t_mv[(y + by) >> 1][bx >> 1][0] = dmv[t_swap];
+                        t_mv[(y + by) >> 1][bx >> 1][1] = dmv[!t_swap];
                     } else {
                         assert(b->bs == BS_8x8);
                         ddl++;
@@ -2601,13 +2569,21 @@ static int opfl_pred(Dav2dTaskContext *const t,
                 dmv[1].x = (b->mv[1].x * 8 + tmp + 3 + (tmp > 0)) >> 3;
                 tmp = dd[0].d[1].y + dd[1].d[1].y + dd[2].d[1].y + dd[3].d[1].y;
                 dmv[1].y = (b->mv[1].y * 8 + tmp + 3 + (tmp > 0)) >> 3;
-                update_temporal(f, t_off, bx4 >> 1, t_stride, 1, 1,
-                                b->ref, dmv, t_swap);
+                t_mv[0][0][0] = dmv[t_swap];
+                t_mv[0][0][1] = dmv[!t_swap];
             }
         }
         for (int n = 0; n < 2; n++)
             top[n] += 4 * sh4;
-        t_off += (t_stride >> 5) * (sh4 >> 1);
+    }
+    if (f->seq_hdr->ref_frame_mvs) {
+        const ptrdiff_t t_stride = f->rf.rp_stride;
+        const ptrdiff_t t_off = (t->by >> 1) * (t_stride >> 5) + (t->bx >> 6);
+        const union refpair t_ref = { .ref = { b->ref.ref[t_swap], b->ref.ref[!t_swap] } };
+        const int w8 = refine ? ((w4 + sw4 - 1) & -sw4) >> 1 : (w4 + 1) >> 1;
+        const int h8 = ((h4 + sh4 - 1) & -sh4) >> 1;
+        f->c->refmvs_dsp.update_temporal(&f->rf.rp[t_off], bx4 >> 1, t_stride, t_mv,
+                                         w8, h8, t_step, t_ref);
     }
 
     return bacp && have_bacp;
