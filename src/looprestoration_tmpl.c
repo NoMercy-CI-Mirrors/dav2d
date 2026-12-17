@@ -901,10 +901,11 @@ static void compute_gradient_row(uint16_t (*dst)[4], const uint16_t **src, const
             dst[x][d] = tmp[x][d] + tmp[x + 1][d];
 }
 
+// The 32256 offset (for SIMD saturation) is compensated in the table biases
 static inline int gdf_sum(int a, int b, const int alpha, const int m) {
     a = iclip(a - m, -alpha, alpha);
     b = iclip(b - m, -alpha, alpha);
-    return iclip(a + b, -512, 511);
+    return iclip(a + b, -512, 511) + 32256;
 }
 
 static void gdf_prep_c(int8_t *dst, const pixel *p, const ptrdiff_t stride,

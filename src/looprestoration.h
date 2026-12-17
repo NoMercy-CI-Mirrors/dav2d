@@ -56,8 +56,8 @@ typedef struct WienerQValApproxData {
 } WienerQValApproxData;
 
 #define GDF_PARAMS(...) struct {   \
-    uint16_t scale;                \
-    int16_t bias[3];               \
+    int32_t bias[3];               \
+    uint32_t scale;                \
     uint16_t gradient_alpha[4];    \
     int16_t gradient_weight[4];    \
     uint16_t alpha[9][2];          \
@@ -68,20 +68,20 @@ typedef struct WienerQValApproxData {
     int8_t error_lut[__VA_ARGS__]; \
 }
 
-PACKED(typedef GDF_PARAMS()) ALIGN(Dav2dGdfParams, 8);
-CHECK_SIZE(Dav2dGdfParams, 120);
+typedef GDF_PARAMS() ALIGN(Dav2dGdfParams, 8);
+CHECK_SIZE(Dav2dGdfParams, 128);
 
-PACKED(typedef union {
+typedef union {
     ALIGN(Dav2dGdfParams p, 8);
     GDF_PARAMS(4096);
-}) ALIGN(Dav2dGdfIntraParams, 8);
-CHECK_SIZE(Dav2dGdfIntraParams, 4216);
+} ALIGN(Dav2dGdfIntraParams, 8);
+CHECK_SIZE(Dav2dGdfIntraParams, 4224);
 
-PACKED(typedef union {
+typedef union {
     ALIGN(Dav2dGdfParams p, 8);
     GDF_PARAMS(1000);
-}) ALIGN(Dav2dGdfInterParams, 8);
-CHECK_SIZE(Dav2dGdfInterParams, 1120);
+} ALIGN(Dav2dGdfInterParams, 8);
+CHECK_SIZE(Dav2dGdfInterParams, 1128);
 #undef GDF_PARAMS
 
 EXTERN const Dav2dGdfIntraParams dav2d_gdf_intra_params[6];

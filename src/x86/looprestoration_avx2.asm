@@ -30,10 +30,10 @@ SECTION_RODATA 32
 
 gdf_llm_mul:   dw   128, 32768,    64, 16384,    32,  8192,    16,  4096
                dw     8,  2048,     4,  1024,     2,   512,     1,   256
-pw_m511:       times 2 dw -511
-gdf_err_inter: dw     5,     5,    10,    10,   675,   675
-pw_512:        times 2 dw 512
-gdf_err_intra: dw     8,     8,    16,    16,  2304,  2304
+gdf_err_inter: dw     5,     5,    10,    10,   683,   683
+pw_16128:      times 2 dw 16128
+gdf_err_intra: dw     8,     8,    16,    16,  2312,  2312
+pw_31744:      times 2 dw 31744
 pw_4096:       times 2 dw 4096
 pw_0x7000:     times 2 dw 0x7000
 
@@ -59,26 +59,24 @@ SECTION .text
     vpbroadcastd      %5, [rsp+gprsize+GdfStk.alpha%6m+4]
     pmaxsw            %2, %5
     pmaxsw            %4, %5
-    paddw             %1, %3  ; -a
-    paddw             %2, %4  ; -b
-    pminsw            %1, m14
-    pminsw            %2, m14
-    pmaxsw            %1, m15 ; iclip(-a, -511, 512)
-    pmaxsw            %2, m15 ; iclip(-b, -511, 512)
+    paddsw            %1, %3  ; a + 32256, saturates at 511 + 32256
+    paddsw            %2, %4  ; b + 32256
+    pmaxsw            %1, m14 ; iclip(a, -512, 511) + 32256
+    pmaxsw            %2, m14 ; iclip(b, -512, 511) + 32256
 %endmacro
 
 %macro GDF_SUM_PART1 1 ; y
     ; { 1, 2 }, { 1, -2 }, { 2, 1 }, { 2, -1 }
-    mova             m11,      [GDF_PX(%1+0, 0)] ; m
-    psubw             m4, m11, [GDF_PX(%1-2,-1)] ; ttl
-    psubw             m6, m11, [GDF_PX(%1-1,-2)] ; tll
-    psubw             m9, m11, [GDF_PX(%1+2, 1)] ; bbr
-    psubw             m5, m11, [GDF_PX(%1+1, 2)] ; brr
+    psubw            m11, m15, [GDF_PX(%1+0, 0)] ; 16128 - m
+    paddw             m4, m11, [GDF_PX(%1-2,-1)] ; ttl
+    paddw             m6, m11, [GDF_PX(%1-1,-2)] ; tll
+    paddw             m9, m11, [GDF_PX(%1+2, 1)] ; bbr
+    paddw             m5, m11, [GDF_PX(%1+1, 2)] ; brr
     GDF_SWAP_PAIR     m2, m4, m6, m9, m5, m12    ; ttl, tll, bbr, brr
-    psubw             m8, m11, [GDF_PX(%1-2, 1)] ; ttr
-    psubw             m3, m11, [GDF_PX(%1-1, 2)] ; trr
-    psubw             m0, m11, [GDF_PX(%1+2,-1)] ; bbl
-    psubw             m1, m11, [GDF_PX(%1+1,-2)] ; bll
+    paddw             m8, m11, [GDF_PX(%1-2, 1)] ; ttr
+    paddw             m3, m11, [GDF_PX(%1-1, 2)] ; trr
+    paddw             m0, m11, [GDF_PX(%1+2,-1)] ; bbl
+    paddw             m1, m11, [GDF_PX(%1+1,-2)] ; bll
     GDF_SWAP_PAIR     m5, m8, m3, m0, m1, m12    ; ttr, trr, bbl, bll
     GDF_SWAP_PAIR     m1, m2, m5, m6, m3, m13    ; ttl, ttr, bbr, bbl
     GDF_SUM           m1, m2, m5, m6, m3, 7      ; sum_ddr, sum_ddl
@@ -86,8 +84,8 @@ SECTION .text
     GDF_SUM           m3, m4, m8, m9, m0, 8      ; sum_drr, sum_dll
     vpbroadcastd      m8, [paramsq+GdfParams.weight4+0]
     vpbroadcastd      m9, [paramsq+GdfParams.weight4+4]
-    vpbroadcastd      m5, [rsp+gprsize+GdfStk.bias+4*0]
-    vpbroadcastd      m6, [rsp+gprsize+GdfStk.bias+4*1]
+    vpbroadcastd      m5, [paramsq+GdfParams.bias+4*0]
+    vpbroadcastd      m6, [paramsq+GdfParams.bias+4*1]
     punpcklwd         m0, m1, m2
     punpckhwd         m1, m2
     pmaddwd           m0, m8
@@ -96,15 +94,15 @@ SECTION .text
     punpckhwd         m3, m4
     pmaddwd           m2, m9
     pmaddwd           m3, m9
-    psubd             m8, m5, m0 ; idx_vals0 += sum_ddr * weight4[0][0] +
-    psubd             m5, m1     ;              sum_ddl * weight4[0][1]
-    psubd             m9, m6, m2 ; idx_vals1 += sum_drr * weight4[1][0] +
-    psubd             m6, m3     ;              sum_dll * weight4[1][1]
+    paddd             m8, m5, m0 ; idx_vals0 += sum_ddr * weight4[0][0] +
+    paddd             m5, m1     ;              sum_ddl * weight4[0][1]
+    paddd             m9, m6, m2 ; idx_vals1 += sum_drr * weight4[1][0] +
+    paddd             m6, m3     ;              sum_dll * weight4[1][1]
     ; { 1, 1 }, { 1, -1 }
-    psubw             m0, m11, [GDF_PX(%1-1,-1)] ; tl
-    psubw             m1, m11, [GDF_PX(%1-1, 1)] ; tr
-    psubw             m2, m11, [GDF_PX(%1+1, 1)] ; br
-    psubw             m4, m11, [GDF_PX(%1+1,-1)] ; bl
+    paddw             m0, m11, [GDF_PX(%1-1,-1)] ; tl
+    paddw             m1, m11, [GDF_PX(%1-1, 1)] ; tr
+    paddw             m2, m11, [GDF_PX(%1+1, 1)] ; br
+    paddw             m4, m11, [GDF_PX(%1+1,-1)] ; bl
     GDF_SWAP_PAIR     m3, m0, m1, m2, m4, m13    ; tl, tr, br, bl
     GDF_SUM           m3, m0, m1, m2, m4, 6      ; sum_dr, sum_dl
     vpbroadcastd      m1, [paramsq+GdfParams.weight3+0]
@@ -115,24 +113,24 @@ SECTION .text
     pmaddwd           m1, m3
     pmaddwd           m2, m4
     pmaddwd           m3, m4
-    psubd             m8, m0     ; idx_vals0 += sum_dr * weight3[0][0] +
-    psubd             m5, m1     ;              sum_dl * weight3[0][1]
-    psubd             m9, m2     ; idx_vals1 += sum_dr * weight3[1][0] +
-    psubd             m6, m3     ;              sum_dl * weight3[1][1]
+    paddd             m8, m0     ; idx_vals0 += sum_dr * weight3[0][0] +
+    paddd             m5, m1     ;              sum_dl * weight3[0][1]
+    paddd             m9, m2     ; idx_vals1 += sum_dr * weight3[1][0] +
+    paddd             m6, m3     ;              sum_dl * weight3[1][1]
 %endmacro
 
 %macro GDF_SUM_PART2 2 ; y, tmp
     ; { 5, 0 }, { 0, 5 }, { 6, 0 }, { 0, 6 }
-    psubw             m3, m11, [GDF_PX(%1-5, 0)] ; a5
-    psubw             m2, m11, [GDF_PX(%1+0,-5)] ; l5
-    psubw             m4, m11, [GDF_PX(%1+5, 0)] ; b5
-    psubw             m0, m11, [GDF_PX(%1+0, 5)] ; r5
+    paddw             m3, m11, [GDF_PX(%1-5, 0)] ; a5
+    paddw             m2, m11, [GDF_PX(%1+0,-5)] ; l5
+    paddw             m4, m11, [GDF_PX(%1+5, 0)] ; b5
+    paddw             m0, m11, [GDF_PX(%1+0, 5)] ; r5
     GDF_SWAP_PAIR     m1, m3, m2, m4, m0, m12    ; a5, l5, b5, r5
     GDF_SUM           m1, m3, m2, m4, m0, 4      ; sum_v5, sum_h5
-    psubw             m4, m11, [GDF_PX(%1-6, 0)] ; a6
-    psubw             m7, m11, [GDF_PX(%1+0,-6)] ; l6
-    psubw             %2, m11, [GDF_PX(%1+6, 0)] ; b6
-    psubw             m0, m11, [GDF_PX(%1+0, 6)] ; r6
+    paddw             m4, m11, [GDF_PX(%1-6, 0)] ; a6
+    paddw             m7, m11, [GDF_PX(%1+0,-6)] ; l6
+    paddw             %2, m11, [GDF_PX(%1+6, 0)] ; b6
+    paddw             m0, m11, [GDF_PX(%1+0, 6)] ; r6
     GDF_SWAP_PAIR     m2, m4, m7, %2, m0, m12   ; a6, l6, b6, r6
     GDF_SUM           m2, m4, m7, %2, m0, 5     ; sum_v6, sum_h6
     vpbroadcastd      m7, [paramsq+GdfParams.weight2+4*1]
@@ -145,18 +143,18 @@ SECTION .text
     pmaddwd           m1, m7
     pmaddwd           m2, %2
     pmaddwd           m3, %2
-    psubd             m8, m0     ; idx_vals0 += sum_v5 * weight2[0][2] +
-    psubd             m5, m1     ;              sum_v6 * weight2[0][3]
-    psubd             m9, m2     ; idx_vals1 += sum_h5 * weight2[1][2] +
-    psubd             m6, m3     ;              sum_h6 * weight2[1][3]
+    paddd             m8, m0     ; idx_vals0 += sum_v5 * weight2[0][2] +
+    paddd             m5, m1     ;              sum_v6 * weight2[0][3]
+    paddd             m9, m2     ; idx_vals1 += sum_h5 * weight2[1][2] +
+    paddd             m6, m3     ;              sum_h6 * weight2[1][3]
 %endmacro
 
 %macro GDF_SUM_PART3 2 ; y, tmp
     ; { 3, 0 }, { 0, 3 }, { 4, 0 }, { 0, 4 }
-    psubw             m4, m11, [GDF_PX(%1-3, 0)] ; a3
-    psubw             m0, m11, [GDF_PX(%1+0,-3)] ; l3
-    psubw             m1, m11, [GDF_PX(%1+3, 0)] ; b3
-    psubw             m2, m11, [GDF_PX(%1+0, 3)] ; r3
+    paddw             m4, m11, [GDF_PX(%1-3, 0)] ; a3
+    paddw             m0, m11, [GDF_PX(%1+0,-3)] ; l3
+    paddw             m1, m11, [GDF_PX(%1+3, 0)] ; b3
+    paddw             m2, m11, [GDF_PX(%1+0, 3)] ; r3
     GDF_SWAP_PAIR     %2, m4, m0, m1, m2, m12  ; a3, l3, b3, r3
     GDF_SUM           %2, m4, m0, m1, m2, 2    ; sum_v3, sum_h3
 %if %1 ; last idx_vals2 sum, accumulate + pack early to free up m7
@@ -165,14 +163,14 @@ SECTION .text
     punpckhwd         m1, %2, m4
     pmaddwd           m0, m2
     pmaddwd           m1, m2
-    psubd            m10, m0     ; idx_vals2 += sum_v3 * weight1[6][0] +
-    psubd             m7, m1     ;              sum_h3 * weight1[6][1]
+    paddd            m10, m0     ; idx_vals2 += sum_v3 * weight1[6][0] +
+    paddd             m7, m1     ;              sum_h3 * weight1[6][1]
     packssdw         m10, m7
 %endif
-    psubw             m1, m11, [GDF_PX(%1-4, 0)] ; a4
-    psubw             m0, m11, [GDF_PX(%1+0,-4)] ; l4
-    psubw             m7, m11, [GDF_PX(%1+4, 0)] ; b4
-    psubw             m2, m11, [GDF_PX(%1+0, 4)] ; r4
+    paddw             m1, m11, [GDF_PX(%1-4, 0)] ; a4
+    paddw             m0, m11, [GDF_PX(%1+0,-4)] ; l4
+    paddw             m7, m11, [GDF_PX(%1+4, 0)] ; b4
+    paddw             m2, m11, [GDF_PX(%1+0, 4)] ; r4
     GDF_SWAP_PAIR     m3, m1, m0, m7, m2, m12 ; a4, l4, b4, r4
     GDF_SUM           m3, m1, m0, m7, m2, 3   ; sum_v4, sum_h4
     vpbroadcastd      m0, [paramsq+GdfParams.weight2+4*0]
@@ -185,8 +183,8 @@ SECTION .text
     punpckhwd         m1, m4, m1
     pmaddwd           m0, m7
     pmaddwd           m1, m7
-    psubd             m8, m2     ; idx_vals0 += sum_v3 * weight2[0][0] +
-    psubd             m5, m3     ;              sum_v4 * weight2[0][1]
+    paddd             m8, m2     ; idx_vals0 += sum_v3 * weight2[0][0] +
+    paddd             m5, m3     ;              sum_v4 * weight2[0][1]
 %if %1 == 0 ; first idx_vals2 sum, bias added at the end
     vpbroadcastd      m7, [paramsq+GdfParams.weight1+4*6]
     punpcklwd         m3, %2, m4
@@ -194,17 +192,17 @@ SECTION .text
     pmaddwd           m3, m7
     pmaddwd           m4, m7
 %endif
-    psubd             m9, m0     ; idx_vals1 += sum_h3 * weight2[1][0] +
-    psubd             m6, m1     ;              sum_h4 * weight2[1][1]
+    paddd             m9, m0     ; idx_vals1 += sum_h3 * weight2[1][0] +
+    paddd             m6, m1     ;              sum_h4 * weight2[1][1]
 %endmacro
 
 %macro GDF_SUM_PART4 4 ; y, k, tmp[1-2]
     ; { k, 0 }, { 0, k }
     %assign %%i %2 - 1
-    psubw             m2, m11, [GDF_PX(%1-%2,  0)] ; above
-    psubw             %3, m11, [GDF_PX(%1+ 0,-%2)] ; left
-    psubw             %4, m11, [GDF_PX(%1+%2,  0)] ; below
-    psubw             m0, m11, [GDF_PX(%1+ 0, %2)] ; right
+    paddw             m2, m11, [GDF_PX(%1-%2,  0)] ; above
+    paddw             %3, m11, [GDF_PX(%1+ 0,-%2)] ; left
+    paddw             %4, m11, [GDF_PX(%1+%2,  0)] ; below
+    paddw             m0, m11, [GDF_PX(%1+ 0, %2)] ; right
     GDF_SWAP_PAIR     m1, m2, %3, %4, m0, m12      ; a, l, b, r
     GDF_SUM           m1, m2, %3, %4, m0, %%i      ; sum_v, sum_h
     vpbroadcastd      %3, [paramsq+GdfParams.weight1+4*(3*%%i+0)]
@@ -213,18 +211,18 @@ SECTION .text
     punpckhwd         m1, m2
     pmaddwd           m2, %3, m0
     pmaddwd           %3, m1
-    psubd             m8, m2     ; idx_vals0 += sum_v * weight1[0][0] +
-    psubd             m5, %3     ;              sum_h * weight1[0][1]
+    paddd             m8, m2     ; idx_vals0 += sum_v * weight1[0][0] +
+    paddd             m5, %3     ;              sum_h * weight1[0][1]
     vpbroadcastd      %3, [paramsq+GdfParams.weight1+4*(3*%%i+2)]
     pmaddwd           m2, %4, m0
     pmaddwd           %4, m1
     pmaddwd           m0, %3
     pmaddwd           m1, %3
-    psubd             m9, m2     ; idx_vals1 += sum_v * weight1[1][0] +
-    psubd             m6, %4     ;              sum_h * weight1[1][1]
+    paddd             m9, m2     ; idx_vals1 += sum_v * weight1[1][0] +
+    paddd             m6, %4     ;              sum_h * weight1[1][1]
 %if %1
-    psubd            m10, m0     ; idx_vals2 += sum_v * weight1[2][0] +
-    psubd             m7, m1     ;              sum_h * weight1[2][1]
+    paddd            m10, m0     ; idx_vals2 += sum_v * weight1[2][0] +
+    paddd             m7, m1     ;              sum_h * weight1[2][1]
 %else
     paddd             m3, m0
     paddd             m4, m1
@@ -244,8 +242,8 @@ SECTION .text
     mova              m7, [rsp+gprsize+GdfStk.bias2]
     punpckldq        m10, m7, m7
     punpckhdq         m7, m7
-    psubd             %2, m10, %2
-    psubd             %3, m7, %3
+    paddd             %2, m10, %2
+    paddd             %3, m7, %3
     packssdw          %2, %3  ; idx_val2
 %endif
     psignw            m6, m0, m9
@@ -290,8 +288,8 @@ SECTION .text
 %endmacro
 
 struc GdfParams
-    .scale:       resw 1
-    .bias:        resw 3
+    .bias:        resd 3
+    .scale:       resd 1
     .grad_alpha:  resw 4
     .grad_weight: resw 4
     .alpha:       resw 9*2
@@ -320,12 +318,11 @@ struc GdfStk ; 3536 bytes
     .alpha3m:    resd 2
     .alpha6m:    resd 2
     .alpha7m:    resd 2
-    .unused:     resd 1
     .err_scale:  resd 1
     .err_mul:    resd 1
     .err_offset: resd 1
+    .unused:     resd 4
     .w:          resd 1
-    .bias:       resd 3
     .grad_buf0:  resw 64*4+8
     .bottom:     resq 1
     .stride:     resq 1
@@ -347,30 +344,30 @@ cglobal gdf_prep_8bpc, 7, 15, 16, 0-GdfStk_size, dst, p, stride, left, top, bott
     mov               wd, wm
     mov               hd, hm
     mov            edged, edgem
-    movzx           r10d, byte [paramsq+GdfParams.scale]
-    lea              r11, [pw_m511]
+    mov             r10d, [paramsq+GdfParams.scale]
+    lea              r11, [gdf_err_inter]
     and             r10d, 8
     movu              m1, [paramsq+GdfParams.alpha]
     movd             xm2, [paramsq+GdfParams.alpha+32]
-    pmovsxwd         xm3, [paramsq+GdfParams.scale]
     mova             xm4, [r11+r10*2]
-    vpbroadcastd     m15, [r11]
-    vpbroadcastd     m14, [r11-pw_m511+pw_512]
-    punpcklwd         m0, m1, m1 ; pre-unpack and negate alpha to enable replacing
-    punpckhwd         m1, m1     ; vpbroadcastw + psignw with 2x vpbroadcastd
+    vpbroadcastd     m15, [r11-gdf_err_inter+pw_16128]
+    vpbroadcastd     m14, [r11-gdf_err_inter+pw_31744]
+    punpcklwd         m0, m1, m1 ; pre-unpack and offset alpha to enable replacing
+    punpckhwd         m1, m1     ; vpbroadcastw + paddw/psubw with 2x vpbroadcastd
     punpcklwd        xm2, xm2    ; which is faster, especially on Intel CPUs.
-    mova [rsp+GdfStk.alpha0], m0
-    mova [rsp+GdfStk.alpha2], m1
-    movq [rsp+GdfStk.alpha8], xm2
-    mova [rsp+GdfStk.bias     -4], xm3
-    mova [rsp+GdfStk.err_scale-4], xm4
-    pxor             xm3, xm3
-    psubw             m0, m3, m0
-    psubw             m1, m3, m1
-    psubw            xm2, xm3, xm2
+    paddw             m5, m15, m0
+    paddw             m6, m15, m1
+    paddw            xm7, xm15, xm2
+    psubw             m0, m15, m0
+    psubw             m1, m15, m1
+    psubw            xm2, xm15, xm2
+    mova [rsp+GdfStk.alpha0], m5
+    mova [rsp+GdfStk.alpha2], m6
+    movq [rsp+GdfStk.alpha8], xm7
     mova [rsp+GdfStk.alpha0m], m0
     mova [rsp+GdfStk.alpha2m], m1
     movq [rsp+GdfStk.alpha8m], xm2
+    mova [rsp+GdfStk.err_scale], xm4
     shl               hd, 6
     lea            edged, [edgeq+hq-(8<<6)] ; combine h and edge to free up a register
     lea               t6, [rsp+wq*2+GdfStk.row_buf+128] ; +128 reduces disp32 encodings
@@ -694,7 +691,7 @@ ALIGN function_align
     psrld             m2, 16
     pblendw           m1, m0, 0x55 ; {grad_sums0, grad_sums1} >> 4
     pblendw           m3, m2, 0x55 ; {grad_sums2, grad_sums3} >> 4
-    vpbroadcastd      m0, [rsp+gprsize+GdfStk.bias+4*2]
+    vpbroadcastd      m0, [paramsq+GdfParams.bias+4*2]
     pminsw            m1, m4
     pminsw            m3, m5
     pmaddwd           m1, m6       ; bias0 + bias1

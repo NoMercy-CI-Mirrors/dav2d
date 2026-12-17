@@ -32,7 +32,7 @@
 const Dav2dGdfIntraParams dav2d_gdf_intra_params[6] = {
     {    // [0]
         .scale = 8,
-        .bias = {   1925, -13583,  11215 },
+        .bias = { -12126331,  -1690895,   1559503 },
         .gradient_alpha  = {  25,  28,   2,   2 },
         .gradient_weight = {  59,  57,  35,  22 },
         .alpha = {
@@ -306,7 +306,7 @@ const Dav2dGdfIntraParams dav2d_gdf_intra_params[6] = {
         },
     }, { // [1]
         .scale = 8,
-        .bias = {  -3674,  -1502,   8347 },
+        .bias = {  -5358170, -13452254,    492187 },
         .gradient_alpha  = { 511,   8,  10, 511 },
         .gradient_weight = { -12,  61,  51, -19 },
         .alpha = {
@@ -580,7 +580,7 @@ const Dav2dGdfIntraParams dav2d_gdf_intra_params[6] = {
         },
     }, { // [2]
         .scale = 8,
-        .bias = {  -3652,  -2643,    363 },
+        .bias = {   -326212, -39193683,  12031851 },
         .gradient_alpha  = {  66,  22,  10, 147 },
         .gradient_weight = {  -5,  -4,   0,  -4 },
         .alpha = {
@@ -854,7 +854,7 @@ const Dav2dGdfIntraParams dav2d_gdf_intra_params[6] = {
         },
     }, { // [3]
         .scale = 8,
-        .bias = {  -2178,  -2054,  -3486 },
+        .bias = {   3545982, -56127494,   8608866 },
         .gradient_alpha  = {  52,  72,  69,  78 },
         .gradient_weight = {  41,  33, -24, -20 },
         .alpha = {
@@ -1128,7 +1128,7 @@ const Dav2dGdfIntraParams dav2d_gdf_intra_params[6] = {
         },
     }, { // [4]
         .scale = 8,
-        .bias = {  -1328,  -2508,   2097 },
+        .bias = {  -8839472, -46418892,  11388465 },
         .gradient_alpha  = { 201, 511, 511, 511 },
         .gradient_weight = {   2,   5,  -6,  -2 },
         .alpha = {
@@ -1402,7 +1402,7 @@ const Dav2dGdfIntraParams dav2d_gdf_intra_params[6] = {
         },
     }, { // [5]
         .scale = 8,
-        .bias = {  -2124,  -2024,  -3121 },
+        .bias = { -11872332, -26290664,  -3357745 },
         .gradient_alpha  = { 511, 511, 511,   3 },
         .gradient_weight = {   1,   2,   1,  12 },
         .alpha = {
@@ -1681,7 +1681,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
     {
         {    // [0][0]
             .scale = 5,
-            .bias = {  -1067,   -432,     -4 },
+            .bias = {  15449557,   3709008,  -3032068 },
             .gradient_alpha  = { 511, 335, 511, 511 },
             .gradient_weight = {  -3,  24,  -2,   4 },
             .alpha = {
@@ -1762,7 +1762,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [0][1]
             .scale = 5,
-            .bias = {   9262,  -3515,  -3754 },
+            .bias = {   -764882, -26130875,  -8712874 },
             .gradient_alpha  = {  14,  12, 171,  48 },
             .gradient_weight = { -16, -13,   6,   1 },
             .alpha = {
@@ -1843,7 +1843,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [0][2]
             .scale = 5,
-            .bias = {  -7059,   6034,  -7748 },
+            .bias = {   1863789,  42777490, -12619844 },
             .gradient_alpha  = { 511,   9, 511, 511 },
             .gradient_weight = { -25, 123,  -1,   9 },
             .alpha = {
@@ -1924,7 +1924,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [0][3]
             .scale = 5,
-            .bias = {  -6571,     91,   3451 },
+            .bias = {   2412629,  64221787,   1100155 },
             .gradient_alpha  = { 511, 183,  92, 511 },
             .gradient_weight = {  -8,  34, -35,  -1 },
             .alpha = {
@@ -2005,7 +2005,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [0][4]
             .scale = 5,
-            .bias = {  -5335,  -1251,  12069 },
+            .bias = {   6574889, -96220899,   8430885 },
             .gradient_alpha  = { 511, 511, 511, 511 },
             .gradient_weight = {  38, -53,   8,   0 },
             .alpha = {
@@ -2086,7 +2086,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [0][5]
             .scale = 5,
-            .bias = {  -4763,   1391,  -4988 },
+            .bias = {  25735525, -46092433, -13262204 },
             .gradient_alpha  = { 511, 511, 511, 511 },
             .gradient_weight = {  -3,   2,   2,  10 },
             .alpha = {
@@ -2169,7 +2169,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
     }, {
         {    // [1][0]
             .scale = 5,
-            .bias = {   1762,  -4143,    417 },
+            .bias = {  -6481694,   9188817,  15031713 },
             .gradient_alpha  = { 511, 511, 242,  74 },
             .gradient_weight = {  -5,  -9,   5,   8 },
             .alpha = {
@@ -2250,7 +2250,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [1][1]
             .scale = 5,
-            .bias = {  -5345,   1826,   -255 },
+            .bias = {   6510367, -17513182,  21740289 },
             .gradient_alpha  = { 467, 511,  28,  33 },
             .gradient_weight = {  -9, -13,  15,  15 },
             .alpha = {
@@ -2331,7 +2331,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [1][2]
             .scale = 5,
-            .bias = {   -208,  -3312,   9374 },
+            .bias = {  -1129168, -20614896,  12266654 },
             .gradient_alpha  = { 511, 511, 115,  23 },
             .gradient_weight = {  -2, -14,  11, -14 },
             .alpha = {
@@ -2412,7 +2412,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [1][3]
             .scale = 5,
-            .bias = {  -2768,   -284,    264 },
+            .bias = {   4996912, -46577948, -11611896 },
             .gradient_alpha  = {  89, 511, 511, 511 },
             .gradient_weight = { -25,   3,  -3,   2 },
             .alpha = {
@@ -2493,7 +2493,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [1][4]
             .scale = 5,
-            .bias = {  -1907,  -6576,  -1333 },
+            .bias = {  -4937075, -66228144,  12610763 },
             .gradient_alpha  = { 511, 511, 511, 511 },
             .gradient_weight = {   2, -88,   2,  -6 },
             .alpha = {
@@ -2574,7 +2574,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [1][5]
             .scale = 5,
-            .bias = {  -2787,  -2222,   1078 },
+            .bias = {   5416221,  45994834,  18483766 },
             .gradient_alpha  = {   6, 511, 511, 511 },
             .gradient_weight = { 108,  -2,  -2,  -4 },
             .alpha = {
@@ -2657,7 +2657,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
     }, {
         {    // [2][0]
             .scale = 5,
-            .bias = {  17278,   1136,   -976 },
+            .bias = { -16433282,   2194544,   3934256 },
             .gradient_alpha  = {   1,   2, 511, 384 },
             .gradient_weight = {  -5, -15, -10, -14 },
             .alpha = {
@@ -2738,7 +2738,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [2][1]
             .scale = 5,
-            .bias = {  -3596,    335, -11414 },
+            .bias = {   3609076,  29772623,  -1817750 },
             .gradient_alpha  = { 511,  12, 511, 511 },
             .gradient_weight = { -25,  93,   3,   9 },
             .alpha = {
@@ -2819,7 +2819,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [2][2]
             .scale = 5,
-            .bias = { -10642,  -8146,    -42 },
+            .bias = { -15912850, -36425170,    870870 },
             .gradient_alpha  = {   3,   7,   4, 511 },
             .gradient_weight = { -32, -97, -62,  20 },
             .alpha = {
@@ -2900,7 +2900,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [2][3]
             .scale = 5,
-            .bias = {  -1286,   -626,   1415 },
+            .bias = {  -1775366,  69769102, -14126713 },
             .gradient_alpha  = { 511, 511, 511, 511 },
             .gradient_weight = { -16,  62, -11,   4 },
             .alpha = {
@@ -2981,7 +2981,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [2][4]
             .scale = 5,
-            .bias = {  -3309,  -2694,  -3776 },
+            .bias = {  -6454509, -58998918, -24453824 },
             .gradient_alpha  = { 511, 511, 511, 511 },
             .gradient_weight = { -13,  -1,   6,   5 },
             .alpha = {
@@ -3062,7 +3062,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [2][5]
             .scale = 5,
-            .bias = {  -2461,  -3889,  -2859 },
+            .bias = { -19517341, -38904625,  17608917 },
             .gradient_alpha  = { 511, 511,  13,  12 },
             .gradient_weight = {  -5,  -8,  54,  63 },
             .alpha = {
@@ -3145,7 +3145,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
     }, {
         {    // [3][0]
             .scale = 5,
-            .bias = {  10217, -10258,   -835 },
+            .bias = { -14085655,  -6106642,  -6258499 },
             .gradient_alpha  = { 511, 511,  53,  47 },
             .gradient_weight = {   6,  16, -11,  -9 },
             .alpha = {
@@ -3226,7 +3226,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [3][1]
             .scale = 5,
-            .bias = {   3431,  -3551,  -6685 },
+            .bias = {  -4738201, -17937887,  -6167581 },
             .gradient_alpha  = {   9, 511, 511, 511 },
             .gradient_weight = { -66, -10,   6,   8 },
             .alpha = {
@@ -3307,7 +3307,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [3][2]
             .scale = 5,
-            .bias = {  -1138,  -2845,  12088 },
+            .bias = { -17096818, -29130013,  -4794056 },
             .gradient_alpha  = { 511, 511,  12,   9 },
             .gradient_weight = {  -4,   0, -68, -44 },
             .alpha = {
@@ -3388,7 +3388,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [3][3]
             .scale = 5,
-            .bias = {   -847,  -1156,    295 },
+            .bias = {  -4032847,  76703612, -13547225 },
             .gradient_alpha  = { 511, 511,  71, 511 },
             .gradient_weight = {  -1,  57, -33,  -5 },
             .alpha = {
@@ -3469,7 +3469,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [3][4]
             .scale = 5,
-            .bias = {  -2479,  -3801,   -737 },
+            .bias = {  -4292527, -98610393,  -8355041 },
             .gradient_alpha  = { 511, 511, 511, 511 },
             .gradient_weight = {   8,  60, -20,   2 },
             .alpha = {
@@ -3550,7 +3550,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [3][5]
             .scale = 5,
-            .bias = {  -3460,   -951,  -3323 },
+            .bias = {  -9486724,  41577033,  17189125 },
             .gradient_alpha  = {  11,  14,  16, 511 },
             .gradient_weight = {  41,  34,  48,  -3 },
             .alpha = {
@@ -3633,7 +3633,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
     }, {
         {    // [4][0]
             .scale = 5,
-            .bias = { -12046,  10279,   -209 },
+            .bias = {   1310450,    236071,   7934767 },
             .gradient_alpha  = { 511,  34, 511, 511 },
             .gradient_weight = {   3,  35,  -4,  -5 },
             .alpha = {
@@ -3714,7 +3714,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [4][1]
             .scale = 5,
-            .bias = {   9790,   -177,  -6841 },
+            .bias = {  13428286,   8644431,   6186311 },
             .gradient_alpha  = { 511, 429,  62, 511 },
             .gradient_weight = {   3,  -6,  27,  -8 },
             .alpha = {
@@ -3795,7 +3795,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [4][2]
             .scale = 5,
-            .bias = {  -3332,  12423,  -2475 },
+            .bias = {  22640380,  -1826169,   4771413 },
             .gradient_alpha  = { 511, 511, 511, 511 },
             .gradient_weight = {   9,  -6,  -4, -13 },
             .alpha = {
@@ -3876,7 +3876,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [4][3]
             .scale = 5,
-            .bias = {  -2864,  -4263,  -7763 },
+            .bias = { -18356528,  58250073,   -491603 },
             .gradient_alpha  = { 511, 511, 511, 511 },
             .gradient_weight = {   1, -18,   4,   4 },
             .alpha = {
@@ -3957,7 +3957,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [4][4]
             .scale = 5,
-            .bias = {  -3309,  -2744,  -5688 },
+            .bias = {   3867411,  67831624,  -6295608 },
             .gradient_alpha  = { 511, 511, 511, 511 },
             .gradient_weight = {   7, -31,   7,   2 },
             .alpha = {
@@ -4038,7 +4038,7 @@ const Dav2dGdfInterParams dav2d_gdf_inter_params[5][6] = {
             },
         }, { // [4][5]
             .scale = 5,
-            .bias = {    908,  -3477,   -929 },
+            .bias = {  -4869748, -59064213, -16870817 },
             .gradient_alpha  = { 511,  75,  21, 511 },
             .gradient_weight = {  12,  12, -69, -10 },
             .alpha = {
