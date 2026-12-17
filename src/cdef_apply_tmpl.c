@@ -135,6 +135,27 @@ void bytefn(dav2d_cdef_slice)(Dav2dTaskContext *const tc,
             backup2lines(tc->lf.cdef_line[!tf], ptrs, f->cur.p.stride, layout);
         }
 
+        const pixel *top_base[3], *bot_base[3];
+        const int n_planes = layout == DAV2D_PIXEL_LAYOUT_I400 ? 1 : 3;
+        if (slice_top) {
+            assert(edges & CDEF_HAVE_TOP);
+            const int line = c->n_tc == 1 ? f->lf.top_lr_db_toggle * 4 : by64 * 4 - 4;
+            for (int pl = 0; pl < n_planes; pl++)
+                top_base[pl] = &f->lf.lr_db_line[pl][line * (pl ? uv_stride : y_stride)];
+        } else {
+            for (int pl = 0; pl < n_planes; pl++)
+                top_base[pl] = tc->lf.cdef_line[tf][pl];
+        }
+        if (slice_bottom) {
+            const int line = c->n_tc == 1 ? !f->lf.top_lr_db_toggle * 4 + 2 : by64 * 4 + 2;
+            for (int pl = 0; pl < n_planes; pl++)
+                bot_base[pl] = &f->lf.lr_db_line[pl][line * (pl ? uv_stride : y_stride)];
+        } else {
+            bot_base[0] = ptrs[0] + 8 * y_stride;
+            for (int pl = 1; pl < n_planes; pl++)
+                bot_base[pl] = ptrs[pl] + (8 >> ss_ver) * uv_stride;
+        }
+
         ALIGN_STK_16(pixel, lr_bak, 2 /* idx */, [3 /* plane */][8 /* y */][2 /* x */]);
         pixel *iptrs[3] = { ptrs[0], ptrs[1], ptrs[2] };
         edges &= ~CDEF_HAVE_LEFT;
@@ -184,27 +205,10 @@ void bytefn(dav2d_cdef_slice)(Dav2dTaskContext *const tc,
                     const unsigned quant =
                         dav2d_ccso_quant_sz[scale_idx][hdr->ccso.p[pl].quant_idx];
                     const int edge_clf = hdr->ccso.p[pl].edge_clf;
-                    const pixel *top, *bot;
-                    ptrdiff_t offset;
                     enum CdefEdgeFlags sb_edges = edges;
                     if ((sb64x + 1) * 16 >= f->bw) sb_edges &= ~CDEF_HAVE_RIGHT;
-
-                    if (slice_top) {
-                        assert(edges & CDEF_HAVE_TOP);
-                        offset = (c->n_tc == 1 ? f->lf.top_lr_db_toggle * 4 :
-                                  by64 * 4 - 4) * y_stride + sb64x * 64;
-                        top = &f->lf.lr_db_line[0][offset];
-                        bot = &iptrs[0][8 * y_stride];
-                    } else if (slice_bottom) {
-                        top = &tc->lf.cdef_line[tf][0][sb64x * 64];
-                        offset = (c->n_tc == 1 ? !f->lf.top_lr_db_toggle * 4 + 2 :
-                                  by64 * 4 + 2) * y_stride + sb64x * 64;
-                        bot = &f->lf.lr_db_line[0][offset];
-                    } else {
-                        top = &tc->lf.cdef_line[tf][0][sb64x * 64];
-                        bot = &iptrs[0][8 * y_stride];
-                    }
-                    top += PXSTRIDE(f->cur.p.stride[0]);
+                    const pixel *const top = top_base[0] + sb64x * 64 + y_stride;
+                    const pixel *const bot = bot_base[0] + sb64x * 64;
 
                     dsp->ccso.prep_clf[pl_uv * uv_idx](ccso_lut_idx[pl],
                         iptrs[0], f->cur.p.stride[0], lr_bak[bit][0], top, bot,
@@ -287,33 +291,18 @@ void bytefn(dav2d_cdef_slice)(Dav2dTaskContext *const tc,
                     dir = dsp->cdef.dir(bptrs[0], f->cur.p.stride[0],
                                         &variance HIGHBD_CALL_SUFFIX);
 
-                const pixel *top, *bot;
-                ptrdiff_t offset;
-
-                if (slice_top) {
-                    assert(edges & CDEF_HAVE_TOP);
-                    offset = (c->n_tc == 1 ? f->lf.top_lr_db_toggle * 4 :
-                              by64 * 4 - 4) * y_stride + bx * 4;
-                    top = &f->lf.lr_db_line[0][offset];
-                    bot = &bptrs[0][8 * y_stride];
-                } else if (slice_bottom) {
-                    top = &tc->lf.cdef_line[tf][0][bx * 4];
-                    offset = (c->n_tc == 1 ? !f->lf.top_lr_db_toggle * 4 + 2 :
-                              by64 * 4 + 2) * y_stride + bx * 4;
-                    bot = &f->lf.lr_db_line[0][offset];
-                } else {
-                    top = &tc->lf.cdef_line[tf][0][bx * 4];
-                    bot = &bptrs[0][8 * y_stride];
-                }
+                const ptrdiff_t x_y = (ptrdiff_t) bx * 4, x_uv = x_y >> ss_hor;
                 if (y_pri_lvl) {
                     const int adj_y_pri_lvl = adjust_strength(y_pri_lvl, variance);
                     if (adj_y_pri_lvl | y_sec_lvl)
                         dsp->cdef.fb[0](bptrs[0], f->cur.p.stride[0], lr_bak[bit][0],
-                                        top, bot, adj_y_pri_lvl, y_sec_lvl,
+                                        top_base[0] + x_y, bot_base[0] + x_y,
+                                        adj_y_pri_lvl, y_sec_lvl,
                                         dir, damping, edges HIGHBD_CALL_SUFFIX);
                 } else if (y_sec_lvl)
                     dsp->cdef.fb[0](bptrs[0], f->cur.p.stride[0], lr_bak[bit][0],
-                                    top, bot, 0, y_sec_lvl, 0, damping,
+                                    top_base[0] + x_y, bot_base[0] + x_y,
+                                    0, y_sec_lvl, 0, damping,
                                     edges HIGHBD_CALL_SUFFIX);
 
                 if (!uv_lvl || uv_lossless) goto skip_uv;
@@ -321,23 +310,9 @@ void bytefn(dav2d_cdef_slice)(Dav2dTaskContext *const tc,
 
                 const int uvdir = uv_pri_lvl ? uv_dir[dir] : 0;
                 for (int pl = 1; pl <= 2; pl++) {
-                    if (slice_top) {
-                        assert(edges & CDEF_HAVE_TOP);
-                        offset = (c->n_tc == 1 ? f->lf.top_lr_db_toggle * 4 :
-                                  by64 * 4 - 4) * uv_stride + (bx * 4 >> ss_hor);
-                        top = &f->lf.lr_db_line[pl][offset];
-                        bot = &bptrs[pl][(8 >> ss_ver) * uv_stride];
-                    } else if (slice_bottom) {
-                        top = &tc->lf.cdef_line[tf][pl][bx * 4 >> ss_hor];
-                        offset = (c->n_tc == 1 ? !f->lf.top_lr_db_toggle * 4 + 2 :
-                                  by64 * 4 + 2) * uv_stride + (bx * 4 >> ss_hor);
-                        bot = &f->lf.lr_db_line[pl][offset];
-                    } else {
-                        top = &tc->lf.cdef_line[tf][pl][bx * 4 >> ss_hor];
-                        bot = &bptrs[pl][(8 >> ss_ver) * uv_stride];
-                    }
                     dsp->cdef.fb[uv_idx](bptrs[pl], f->cur.p.stride[1],
-                                         lr_bak[bit][pl], top, bot,
+                                         lr_bak[bit][pl],
+                                         top_base[pl] + x_uv, bot_base[pl] + x_uv,
                                          uv_pri_lvl, uv_sec_lvl, uvdir,
                                          damping - 1, edges HIGHBD_CALL_SUFFIX);
                 }
@@ -381,9 +356,9 @@ void bytefn(dav2d_cdef_slice)(Dav2dTaskContext *const tc,
             iptrs[2] += 64 >> ss_hor;
         }
 
-        ptrs[0] += 8 * PXSTRIDE(f->cur.p.stride[0]);
-        ptrs[1] += 8 * PXSTRIDE(f->cur.p.stride[1]) >> ss_ver;
-        ptrs[2] += 8 * PXSTRIDE(f->cur.p.stride[1]) >> ss_ver;
+        ptrs[0] += 8 * y_stride;
+        ptrs[1] += (8 >> ss_ver) * uv_stride;
+        ptrs[2] += (8 >> ss_ver) * uv_stride;
         tc->lf.top_pre_cdef_toggle ^= 1;
     }
 }
