@@ -108,7 +108,17 @@ void bytefn(dav2d_cdef_slice)(Dav2dTaskContext *const tc,
     const Dav2dContext *const c = f->c;
     const int bitdepth_min_8 = BITDEPTH == 8 ? 0 : f->cur.p.p.bpc - 8;
     const Dav2dDSPContext *const dsp = f->dsp;
-    enum CdefEdgeFlags edges = CDEF_HAVE_BOTTOM | (by_start > 0 ? CDEF_HAVE_TOP : 0);
+    const int no_cross_tiles = f->seq_hdr->disable_loopfilters_across_tiles;
+    const int tile_row = f->lf.start_of_tile_row[by_start >> f->sb_shift] >> 1;
+    const uint16_t *const row_start_sb =
+        &f->frame_hdr->tiling.t.row_start_sb[tile_row];
+    const int tile_row_start4 = no_cross_tiles ?
+        row_start_sb[0] << f->sb_shift : 0;
+    const int tile_row_end4 = no_cross_tiles ?
+        imin(row_start_sb[1] << f->sb_shift, f->bh) : f->bh;
+    assert(by_end <= tile_row_end4);
+    enum CdefEdgeFlags edges = CDEF_HAVE_BOTTOM |
+                               (by_start > tile_row_start4 ? CDEF_HAVE_TOP : 0);
     pixel *ptrs[3] = { p[0], p[1], p[2] };
     const int sb64w = (f->bw + 15) >> 4;
     const int damping = f->frame_hdr->cdef.damping + bitdepth_min_8;
@@ -126,7 +136,7 @@ void bytefn(dav2d_cdef_slice)(Dav2dTaskContext *const tc,
     for (int by = by_start; by < by_end; by += 2, edges |= CDEF_HAVE_TOP) {
         const int tf = tc->lf.top_pre_cdef_toggle;
         const int by_idx = (by & 0x3e) >> 1;
-        if (by + 2 >= f->bh) edges &= ~CDEF_HAVE_BOTTOM;
+        if (by + 2 >= tile_row_end4) edges &= ~CDEF_HAVE_BOTTOM;
         const int slice_top = by == by_start && !((by + 2) & 15);
         const int slice_bottom = by + 2 == by_end && !((by + 4) & 15);
 
@@ -158,11 +168,17 @@ void bytefn(dav2d_cdef_slice)(Dav2dTaskContext *const tc,
 
         ALIGN_STK_16(pixel, lr_bak, 2 /* idx */, [3 /* plane */][8 /* y */][2 /* x */]);
         pixel *iptrs[3] = { ptrs[0], ptrs[1], ptrs[2] };
-        edges &= ~CDEF_HAVE_LEFT;
-        edges |= CDEF_HAVE_RIGHT;
         enum Backup2x8Flags prev_flag = 0;
+        const uint16_t *col_start_sb = f->frame_hdr->tiling.t.col_start_sb;
+        int tile_col_end4 = 0;
         for (int sb64x = 0, bit = 0; sb64x < sb64w; sb64x++, edges |= CDEF_HAVE_LEFT) {
             ALIGN_STK_64(uint8_t, ccso_lut_idx, 3, [64*8]);
+            if (sb64x * 16 == tile_col_end4) {
+                tile_col_end4 = no_cross_tiles ?
+                    imin(*++col_start_sb << f->sb_shift, f->bw) : f->bw;
+                edges &= ~CDEF_HAVE_LEFT;
+                edges |= CDEF_HAVE_RIGHT;
+            }
             const int sb256x = sb64x >> 2;
             const int sb64x_idx = sb64x & 3;
             const int sb64_idx = ((by & 0x30) >> 2) + sb64x_idx;
@@ -206,7 +222,7 @@ void bytefn(dav2d_cdef_slice)(Dav2dTaskContext *const tc,
                         dav2d_ccso_quant_sz[scale_idx][hdr->ccso.p[pl].quant_idx];
                     const int edge_clf = hdr->ccso.p[pl].edge_clf;
                     enum CdefEdgeFlags sb_edges = edges;
-                    if ((sb64x + 1) * 16 >= f->bw) sb_edges &= ~CDEF_HAVE_RIGHT;
+                    if ((sb64x + 1) * 16 >= tile_col_end4) sb_edges &= ~CDEF_HAVE_RIGHT;
                     const pixel *const top = top_base[0] + sb64x * 64 + y_stride;
                     const pixel *const bot = bot_base[0] + sb64x * 64;
 
@@ -259,7 +275,7 @@ void bytefn(dav2d_cdef_slice)(Dav2dTaskContext *const tc,
             for (int bx = sb64x * 16; bx < imin((sb64x + 1) * 16, f->bw);
                  bx += 2, edges |= CDEF_HAVE_LEFT)
             {
-                if (bx + 2 >= f->bw) edges &= ~CDEF_HAVE_RIGHT;
+                if (bx + 2 >= tile_col_end4) edges &= ~CDEF_HAVE_RIGHT;
 
                 // check if this 8x8 block had any coded coefficients; if not,
                 // go to the next block. A block with any lossless luma isn't
@@ -335,7 +351,7 @@ void bytefn(dav2d_cdef_slice)(Dav2dTaskContext *const tc,
                 // (so the right side ones) by checking whether next sb/b needs
                 // it (if has_cdef or has_ccso)
                 const enum Backup2x8Flags do_right = flag & ~prev_flag;
-                if (do_right && (sb64x + 1) * 16 < f->bw) {
+                if (do_right && (sb64x + 1) * 16 < tile_col_end4) {
                     backup2x8(lr_bak[bit], iptrs, f->cur.p.stride, 64,
                               layout, do_right);
                     prev_flag |= do_right;
