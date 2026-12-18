@@ -3713,7 +3713,7 @@ static int checked_decode_b(Dav2dTaskContext *const t, DB_ONLY(const int depth)
 // dir_ptr is a limited recursive partition tree indicator for (ext)sdp as well
 // as sdp/cfl delay limits.
 // For partitions with luma, the 24th bit indicates whether the parent partition
-// prohibits extsdp in child partitions.
+// or any of its ancestors prohibit extsdp in child partitions.
 // Also for luma, the lower 24 bits are aggregated as the split-direction of
 // the child partitions (1: hor, 2: ver, 3: mixed, -1: none] in bit 0-7, the
 // next sub-partition (1: hor, 2: ver, 3: mixed, -1: none) in bit 16-23, and
@@ -4331,7 +4331,7 @@ static int decode_sb(Dav2dTaskContext *const t, DB_ONLY(const int depth)
         [PARTITION_SPLIT] = { 2, 2 },
     };
     const uint8_t *const l = lim[bp];
-    int child_dir = (bw4 <= l[0] || bh4 <= l[1]) << 24;
+    int child_dir = (*dir_ptr & (1 << 24)) | (bw4 <= l[0] || bh4 <= l[1]) << 24;
     switch (bp) {
     case PARTITION_NONE:
         if (decode_b(t, DB_ONLY(depth + 1) lbs, cbs)) return -1;
