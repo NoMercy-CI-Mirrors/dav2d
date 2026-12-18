@@ -3529,11 +3529,11 @@ int bytefn(dav2d_recon_b)(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                            4 * (t->by * PXSTRIDE(f->cur.p.stride[0]) + t->bx);
     if (b->intrabc) {
         mc(t, dst, NULL, f->cur.p.stride[0], bw4, bh4, t->bx, t->by, 0,
-           b->mv[0], &f->cur, b, DAV2D_FILTER_BILINEAR,
+           b->intrabc_mv, &f->cur, b, DAV2D_FILTER_BILINEAR,
            &f->clamp_edge[0]);
         if (b->morph_pred)
             bawp(t, f->frame_hdr->segmentation.lossless[b->seg_id],
-                 1, b->mv[0], dst, f->cur.p.stride[0],
+                 1, b->intrabc_mv, dst, f->cur.p.stride[0],
                  &f->cur, 0 /* unused */, bw4, bh4, w4, h4, 0, b->bs);
         if (BLOCK_TO_DEBUG && DEBUG_B_PIXELS) {
             hex_dump(dst, f->cur.p.stride[0], imin(f->bw - t->bx, bw4) * 4,
@@ -3985,7 +3985,7 @@ chroma: {}
         for (int pl = 0; pl < 2; pl++) {
             mc(t, ((pixel *)f->cur.p.data[1 + pl]) + uvdstoff, NULL,
                stride, cbw4, cbh4, t->cbx, t->cby, 1 + pl,
-               b->mv[0], &f->cur, b, DAV2D_FILTER_BILINEAR,
+               b->intrabc_mv, &f->cur, b, DAV2D_FILTER_BILINEAR,
                &f->clamp_edge[1]);
             // FIXME morph_pred?
             if (0 && BLOCK_TO_DEBUG && DEBUG_B_PIXELS)

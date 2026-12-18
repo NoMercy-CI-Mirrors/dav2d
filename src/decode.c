@@ -630,7 +630,7 @@ static inline void splat_intrabc_mv(DB_ONLY(const int depth)
     refmvs_block *const s_dst = &t->rt.r[by4 * 128 + (t->bx & 127)];
     refmvs_block s_src = (refmvs_block) {
         .ref.pair = -1,
-        .mv[0] = b->mv[0],
+        .mv[0] = b->intrabc_mv,
         .mv[1].n = INVALID_MV,
         .bs = bs,
         .by4 = t->by,
@@ -1014,9 +1014,9 @@ static int check_intrabc_mv(const Dav2dTaskContext *const t,
     const int bw = b_dim[0] * 4, bh = b_dim[1] * 4;
     const int sb_log2 = 6 + f->frame_hdr->sbsz;
     const int m = b->morph_pred;
-    const int dx = b->mv[0].x >> 3, dy = b->mv[0].y >> 3;
+    const int dx = b->intrabc_mv.x >> 3, dy = b->intrabc_mv.y >> 3;
     // interpolation borders are only on the right/bottom side
-    const int rbx = !!(b->mv[0].x & 7), bby = !!(b->mv[0].y & 7);
+    const int rbx = !!(b->intrabc_mv.x & 7), bby = !!(b->intrabc_mv.y & 7);
 
     const int src_x0 = t->bx * 4 + dx - m, src_x1 = t->bx * 4 + dx + bw + rbx;
     const int src_y0 = t->by * 4 + dy - m, src_y1 = t->by * 4 + dy + bh + bby;
@@ -1209,25 +1209,25 @@ static int recon_b(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                        mvstack[n].mv[0].x, mvstack[n].weight);
         }
 #endif
-        const union mv diff = b->mv[0];
-        b->mv[0] = mvstack[b->drl_idx[0]].mv[0];
-        if (!b->mv[0].n) {
+        const union mv diff = b->intrabc_mv;
+        b->intrabc_mv = mvstack[b->intrabc_drl_idx].mv[0];
+        if (!b->intrabc_mv.n) {
             // I don't know if this can actually happen, but AVM has code here
             // to force the refmv to a nonzero value
             const int sbsz = 64 << f->frame_hdr->sbsz;
             if (t->by - f->sb_step < ts->tiling.row_start) {
-                b->mv[0].x = -(8 * (sbsz + 256));
+                b->intrabc_mv.x = -(8 * (sbsz + 256));
             } else {
-                b->mv[0].y = -(8 * sbsz);
+                b->intrabc_mv.y = -(8 * sbsz);
             }
         }
         if (!b->is_refmv) {
-            if (!b->is_qpel) fix_int_mv_precision(&b->mv[0]);
-            b->mv[0].x += diff.x;
-            b->mv[0].y += diff.y;
+            if (!b->is_qpel) fix_int_mv_precision(&b->intrabc_mv);
+            b->intrabc_mv.x += diff.x;
+            b->intrabc_mv.y += diff.y;
         }
         DEBUG_BLOCK_printf("%*sfinal 2dmv: y=%d,x=%d\n",
-                           depth, "", b->mv[0].y, b->mv[0].x);
+                           depth, "", b->intrabc_mv.y, b->intrabc_mv.x);
         splat_intrabc_mv(DB_ONLY(depth) f, t, bs, b, by4, bx4, bw4, bh4);
     } else if (!b->intra) {
         assert(has_luma);
@@ -2543,8 +2543,9 @@ static int decode_b(Dav2dTaskContext *const t, DB_ONLY(const int depth)
         // intra block copy
         b->is_refmv = dav2d_msac_decode_bool_adapt(&ts->msac,
                           ts->cdf.m.intrabc_mode);
-        for (b->drl_idx[0] = 0; b->drl_idx[0] < f->frame_hdr->max_bvp_drl_bits;
-             b->drl_idx[0]++)
+        for (b->intrabc_drl_idx = 0;
+             b->intrabc_drl_idx < f->frame_hdr->max_bvp_drl_bits;
+             b->intrabc_drl_idx++)
         {
             if (!dav2d_msac_decode_bool_bypass(&ts->msac)) break;
         }
@@ -2555,17 +2556,18 @@ static int decode_b(Dav2dTaskContext *const t, DB_ONLY(const int depth)
                              ts->cdf.m.intrabc_precision);
         }
         if (!b->is_refmv) {
-            read_mv_residual(ts, &ts->cdf.dmv, &b->mv[0], 3 + 2 * b->is_qpel);
-            if (b->mv[0].y) {
+            read_mv_residual(ts, &ts->cdf.dmv, &b->intrabc_mv, 3 + 2 * b->is_qpel);
+            if (b->intrabc_mv.y) {
                 const int s = dav2d_msac_decode_bool_bypass(&ts->msac);
-                b->mv[0].y = apply_sign_bool(b->mv[0].y, s);
+                b->intrabc_mv.y = apply_sign_bool(b->intrabc_mv.y, s);
             }
-            if (b->mv[0].x) {
+            if (b->intrabc_mv.x) {
                 const int s = dav2d_msac_decode_bool_bypass(&ts->msac);
-                b->mv[0].x = apply_sign_bool(b->mv[0].x, s);
+                b->intrabc_mv.x = apply_sign_bool(b->intrabc_mv.x, s);
             }
             DEBUG_BLOCK_printf("%*sPost-mvdiff[y:%d,x:%d]: r=%d\n",
-                               depth, "", b->mv[0].y, b->mv[0].x, ts->msac.rng);
+                               depth, "", b->intrabc_mv.y, b->intrabc_mv.x,
+                               ts->msac.rng);
         }
         int morphctx = -1;
         b->morph_pred = 0;
@@ -2580,7 +2582,7 @@ static int decode_b(Dav2dTaskContext *const t, DB_ONLY(const int depth)
 
         DEBUG_BLOCK_printf("%*sPost-intrabc_info[mode=%d,drl=%d,"
                            "prec=%d,morphctx=%d,morph=%d]: r=%d\n",
-                           depth, "", b->is_refmv, b->drl_idx[0],
+                           depth, "", b->is_refmv, b->intrabc_drl_idx,
                            b->is_qpel, morphctx, b->morph_pred, ts->msac.rng);
 
         if (read_tx_part(t, DB_ONLY(depth) b, bs)) return -1;
@@ -2589,7 +2591,6 @@ static int decode_b(Dav2dTaskContext *const t, DB_ONLY(const int depth)
         if (t->task_thread.pass == PASS_ENTROPY) {
             const int res = f->bd_fn.read_coef_blocks(t, DB_ONLY(depth) lbs, cbs, b);
             if (res < 0) return res;
-            b->filter = DAV2D_FILTER_BILINEAR;
         } else {
             const int res = recon_b(t, DB_ONLY(depth) lbs, cbs, b);
             if (res < 0) return res;

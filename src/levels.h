@@ -323,7 +323,7 @@ typedef struct Av2Block {
             // it's also possible to access this using mv[0]
             union mv intrabc_mv;
             uint8_t dpcm[2], y_mode, mrl_index, multi_mrl, dip;
-            uint8_t morph_pred, is_refmv, is_qpel; // for intrabc
+            uint8_t morph_pred, is_refmv, is_qpel, intrabc_drl_idx; // for intrabc
             uint8_t uv_mode, pal_sz;
             int8_t y_angle, uv_angle, cfl_type;
             union {
@@ -349,5 +349,7 @@ typedef struct Av2Block {
         }; // inter
     };
 } Av2Block;
+// dav2d_refmvs_bank_add() uses b->mv[0] (not intrabc_mv) for intrabc blocks
+CHECK_OFFSET(Av2Block, intrabc_mv, offsetof(Av2Block, mv));
 
 #endif /* DAV2D_SRC_LEVELS_H */
