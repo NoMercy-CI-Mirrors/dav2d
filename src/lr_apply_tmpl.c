@@ -185,12 +185,16 @@ static void lr_stripe(const Dav2dFrameContext *const f, pixel *const p[3],
         ALIGN(coef uv_luma[64 * 64], 64);
     } scratch;
     while (y + stripe_h <= row_h) {
-        // Change the HAVE_BOTTOM bit in edges to (by64 + 1 != f->sb64h || y + stripe_h != row_h)
-        edges ^= (-(by64 + 1 != f->sb64h || y + stripe_h != row_h) ^ edges) & LR_HAVE_BOTTOM;
+        const int have_bottom = !(edges & LR_TILE_BOTTOM) &&
+                                (by64 + 1 != f->sb64h || y + stripe_h != row_h);
+        // Change the HAVE_BOTTOM bit in edges to have_bottom
+        edges ^= (-have_bottom ^ edges) & LR_HAVE_BOTTOM;
+        const enum LrEdgeFlags have_edges =
+            edges & ~(LR_TILE_TOP | LR_TILE_BOTTOM);
         const int inc =
             (edges & (LR_HAVE_TOP | LR_HAVE_TOP_INTEGRATED |
-                      LR_HAVE_BOTTOM_INTEGRATED)) == LR_HAVE_TOP &&
-            y + 8 < f->bh * 4 ? 8 : 0;
+                      LR_HAVE_BOTTOM_INTEGRATED | LR_TILE_BOTTOM)) ==
+                LR_HAVE_TOP && y + 8 < f->bh * 4 ? 8 : 0;
         const int sb256_idx = f->sb256w * ((y + inc) >> 8) + sb256x;
         const int gdf = (f->c->inloop_filters & DAV2D_INLOOPFILTER_GDF) &&
                         f->lf.mask[sb256_idx].gdf[(((y + inc) >> 4) & 12) +
@@ -240,21 +244,21 @@ static void lr_stripe(const Dav2dFrameContext *const f, pixel *const p[3],
                     dsp->lr.wiener_uv_chroma(ptrs[pl], strides[1], left_uv_ptrs[pl - 1],
                                              top_uv_ptr, lpfb[pl], scratch.uv_luma,
                                              uv_filter[pl - 1], ll_mask_uv,
-                                             w >> ss_hor, stripe_h >> ss_ver, edges
-                                             HIGHBD_CALL_SUFFIX);
+                                             w >> ss_hor, stripe_h >> ss_ver,
+                                             have_edges HIGHBD_CALL_SUFFIX);
                 }
             }
         }
         if (gdf) {
             dsp->lr.gdf_prep(scratch.gdf_err, ptrs[0], strides[0], left,
                              top[0] ? top[0] : lpf[0], lpfb[0],
-                             f->lf.gdf_params, w, stripe_h, edges
+                             f->lf.gdf_params, w, stripe_h, have_edges
                              HIGHBD_CALL_SUFFIX);
         }
         if (wiener_fn) {
             wiener_fn(ptrs[0], strides[0], left, top[0] ? top[0] : lpf[0],
-                      lpfb[0], &wiener_params, ll_mask_y, w, stripe_h, edges
-                      HIGHBD_CALL_SUFFIX);
+                      lpfb[0], &wiener_params, ll_mask_y, w, stripe_h,
+                      have_edges HIGHBD_CALL_SUFFIX);
             if (multi_wiener)
                 wiener_params.multi.noskip_mask += stripe_h >> 2;
         }
@@ -265,7 +269,8 @@ static void lr_stripe(const Dav2dFrameContext *const f, pixel *const p[3],
         // this loop runs twice at the bottom of a frame, if e.g. the sequence
         // height is 128px, the first slice is 56px, followed by a 72px slice
         // which is iterated twice in this loop - one 64px and one 8px
-        edges &= ~(LR_HAVE_BOTTOM_INTEGRATED | LR_HAVE_TOP_INTEGRATED);
+        edges &= ~(LR_HAVE_BOTTOM_INTEGRATED | LR_HAVE_TOP_INTEGRATED |
+                   LR_TILE_TOP | LR_TILE_BOTTOM);
         left += stripe_h;
         left_uv_ptrs[0] += stripe_h >> ss_ver;
         left_uv_ptrs[1] += stripe_h >> ss_ver;
@@ -328,9 +333,16 @@ static void lr_sbrow(const Dav2dFrameContext *const f, pixel *const p[3],
     const Av2RestorationUnit *lr[2];
     const Av2RestorationUnit *lr_uv[2][2];
 
+    const int no_cross_tiles = f->seq_hdr->disable_loopfilters_across_tiles;
     enum LrEdgeFlags edges = (y > 0 ? LR_HAVE_TOP : 0) | LR_HAVE_RIGHT;
-    if (first_sby_in_tile_row == FIRST_SB_TOP) edges |= LR_HAVE_BOTTOM_INTEGRATED;
-    if (first_sby_in_tile_row == FIRST_SB_BOTTOM && y > 0) edges |= LR_HAVE_TOP_INTEGRATED;
+    if (first_sby_in_tile_row == FIRST_SB_TOP)
+        edges |= no_cross_tiles ? LR_TILE_BOTTOM : LR_HAVE_BOTTOM_INTEGRATED;
+    if (first_sby_in_tile_row == FIRST_SB_BOTTOM && y > 0) {
+        if (no_cross_tiles)
+            edges = (edges & ~LR_HAVE_TOP) | LR_TILE_TOP;
+        else
+            edges |= LR_HAVE_TOP_INTEGRATED;
+    }
 
     const int tile_row = tile_row_m1 + (first_sby_in_tile_row != FIRST_SB_TOP);
     const int tile_y_start =
@@ -355,11 +367,19 @@ static void lr_sbrow(const Dav2dFrameContext *const f, pixel *const p[3],
     lr_uv[0][1] = &lr_mask_uv->lr[2][unit_idx[1]];
     int restore = 1; // TODO: restore logic for disabling backups
     int x = 0, bit = 0;
-    const uint16_t *col_start_sb = f->frame_hdr->tiling.t.col_start_sb;
-    const uint16_t *col_start_sb_uv = col_start_sb;
     const int sbsz = 4 * f->sb_step;
-    for (; x + 64 < w; edges |= LR_HAVE_LEFT, bit ^= 1) {
+    const uint16_t *const tile_col_start = f->frame_hdr->tiling.t.col_start_sb;
+    const uint16_t *col_start_sb = tile_col_start;
+    const uint16_t *col_start_sb_uv = tile_col_start;
+    const uint16_t *tile_col_end = &tile_col_start[1];
+    int tile_end = no_cross_tiles ? *tile_col_end * sbsz : w;
+    for (; x + 64 < w; edges |= LR_HAVE_LEFT | LR_HAVE_RIGHT, bit ^= 1) {
         const int next_x = x + 64;
+        if (x == tile_end) {
+            edges &= ~LR_HAVE_LEFT;
+            tile_end = *++tile_col_end * sbsz;
+        }
+        if (next_x == tile_end) edges &= ~LR_HAVE_RIGHT;
         const int next_x_uv = next_x >> ss_hor;
         int next_iter_start_x[2] = {
             next_x & ~(unit_size[0] - 1),
@@ -409,6 +429,7 @@ static void lr_sbrow(const Dav2dFrameContext *const f, pixel *const p[3],
         ptrs[2] += stripe_w_uv;
     }
     if (restore) {
+        if (x == tile_end) edges &= ~LR_HAVE_LEFT;
         edges &= ~LR_HAVE_RIGHT;
         const int end_w = w - x;
         lr_stripe(f, ptrs, pre_lr_border_y[!bit], pre_lr_border_uv_ptrs[!bit],
@@ -453,17 +474,19 @@ void bytefn(dav2d_lr_slice)(Dav2dFrameContext *const f, pixel *const dst[3],
             dst[2] - (offset_y >> ss_ver) * PXSTRIDE(dst_stride[1]),
         };
 
-        copyNlines(&f->lf.lr_cdef_line[0][6 * PXSTRIDE(dst_stride[0]) *
-                                          (tile_row - 1)],
-                   dst[0] - 6 * PXSTRIDE(dst_stride[0]), dst_stride[0], 6);
-        if (restore_planes & LR_RESTORE_U)
-            copyNlines(&f->lf.lr_cdef_line[1][2 * PXSTRIDE(dst_stride[1]) *
+        if (!f->seq_hdr->disable_loopfilters_across_tiles) {
+            copyNlines(&f->lf.lr_cdef_line[0][6 * PXSTRIDE(dst_stride[0]) *
                                               (tile_row - 1)],
-                       dst[1] - 2 * PXSTRIDE(dst_stride[1]), dst_stride[1], 2);
-        if (restore_planes & LR_RESTORE_V)
-            copyNlines(&f->lf.lr_cdef_line[2][2 * PXSTRIDE(dst_stride[1]) *
-                                              (tile_row - 1)],
-                       dst[2] - 2 * PXSTRIDE(dst_stride[1]), dst_stride[1], 2);
+                       dst[0] - 6 * PXSTRIDE(dst_stride[0]), dst_stride[0], 6);
+            if (restore_planes & LR_RESTORE_U)
+                copyNlines(&f->lf.lr_cdef_line[1][2 * PXSTRIDE(dst_stride[1]) *
+                                                  (tile_row - 1)],
+                           dst[1] - 2 * PXSTRIDE(dst_stride[1]), dst_stride[1], 2);
+            if (restore_planes & LR_RESTORE_V)
+                copyNlines(&f->lf.lr_cdef_line[2][2 * PXSTRIDE(dst_stride[1]) *
+                                                  (tile_row - 1)],
+                           dst[2] - 2 * PXSTRIDE(dst_stride[1]), dst_stride[1], 2);
+        }
         lr_sbrow(f, ptrs, y_stripe, w, h, y_stripe + 8,
                  first_sby_in_tile_row * FIRST_SB_TOP, tile_row - 1,
                  restore_planes);

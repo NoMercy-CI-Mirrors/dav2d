@@ -36,15 +36,22 @@
 #include "src/quantizer.h"
 #include "src/wiener_tables.h"
 
-static int to_binary(int x) { /* 0-63 -> 000000-111111 */
+static int to_binary(int x) { /* 0-255 -> 00000000-11111111 */
     return (x & 1) + 5 * (x & 2) + 25 * (x & 4) + 125 * (x & 8) +
-        625 * (x & 16) + 3125 * (x & 32);
+        625 * (x & 16) + 3125 * (x & 32) + 15625 * (x & 64) +
+        78125 * (x & 128);
 }
 
 static int is_edge_combination_valid(const enum LrEdgeFlags edges) {
     if ((edges & LR_HAVE_TOP) && (edges & LR_HAVE_TOP_INTEGRATED))
         return 0;
     if ((edges & LR_HAVE_BOTTOM) && (edges & LR_HAVE_BOTTOM_INTEGRATED))
+        return 0;
+    if ((edges & LR_TILE_TOP) &&
+        (edges & (LR_HAVE_TOP | LR_HAVE_TOP_INTEGRATED)))
+        return 0;
+    if ((edges & LR_TILE_BOTTOM) &&
+        (edges & (LR_HAVE_BOTTOM | LR_HAVE_BOTTOM_INTEGRATED)))
         return 0;
     return 1;
 }
@@ -138,7 +145,7 @@ static void check_wiener_uv_luma(Dav2dLoopRestorationDSPContext *const c,
             init_tmp(bottom - 4, bottom_stride, 128 + 8, 4, bitdepth_max);
             init_tmp((pixel *) left, 8 * sizeof(pixel), 8, 64, bitdepth_max);
 
-            for (enum LrEdgeFlags edges = 0; edges <= 0x3f; edges++) {
+            for (enum LrEdgeFlags edges = 0; edges <= 0xff; edges++) {
                 if (!is_edge_combination_valid(edges))
                     continue;
 
@@ -157,7 +164,7 @@ static void check_wiener_uv_luma(Dav2dLoopRestorationDSPContext *const c,
                                         a_dst, 64 * sizeof(*a_dst),
                                         w, h, "dst"))
                 {
-                    fprintf(stderr, "size = %dx%d, edges = %06d, dst_flt = %d\n",
+                    fprintf(stderr, "size = %dx%d, edges = %08d, dst_flt = %d\n",
                             w, h, to_binary(edges), ds_flt);
                 }
             }

@@ -187,7 +187,7 @@ static void backup_row_luma(pixel *dst, const pixel *src,
     const pixel *left1, *left2;
     if (left) {
         left1 = left[0] + 8;
-        left2 = left[1] + 8;
+        left2 = src_stride ? left[1] + 8 : left1;
     } else {
         left1 = src;
         left2 = src2;
@@ -362,6 +362,10 @@ wiener_uv_luma_c(coef *dst, const pixel *luma, const ptrdiff_t stride,
         backup_row_luma(bak_rows[1], top + !ss_ver * PXSTRIDE(stride), stride,
                         NULL, w, edges, ss_hor, ss_ver, ds_flt);
         ptrs[1] = bak_rows[1];
+    } else if (edges & LR_TILE_TOP) {
+        backup_row_luma(bak_rows[1], luma - row_step * PXSTRIDE(stride), 0,
+                        left - row_step, w, edges, ss_hor, ss_ver, ds_flt);
+        ptrs[0] = ptrs[1] = bak_rows[1];
     } else {
         ptrs[0] = ptrs[1] = ptrs[2];
     }
@@ -381,6 +385,10 @@ wiener_uv_luma_c(coef *dst, const pixel *luma, const ptrdiff_t stride,
         } else if (edges & LR_HAVE_BOTTOM_INTEGRATED) {
             backup_row_luma(bak_rows[bak_idx], luma, stride, NULL, w, edges,
                             ss_hor, ss_ver, ds_flt);
+            ptrs[4] = bak_rows[bak_idx];
+        } else if (edges & LR_TILE_BOTTOM && y + 2 == h) {
+            backup_row_luma(bak_rows[bak_idx], luma - PXSTRIDE(stride), 0,
+                            left - 1, w, edges, ss_hor, ss_ver, ds_flt);
             ptrs[4] = bak_rows[bak_idx];
         } else if (!(edges & LR_HAVE_BOTTOM)) {
             ptrs[4] = ptrs[3];

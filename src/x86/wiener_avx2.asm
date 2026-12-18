@@ -2479,8 +2479,8 @@ cglobal wiener_uv_luma_420_8bpc, 7, 15, 15, \
     movsxd       ds_fltq, [tmpq+ds_fltq*4]
     add          ds_fltq, tmpq
     ; combine h and edge to free up a register
-    shl               hd, 6
-    lea            edged, [edgeq+hq-(3<<6)]
+    shl               hd, 8
+    lea            edged, [edgeq+hq-(3<<8)]
     DEFINE_ARGS dst, luma, stride, left, top, bot, filter, w, bak, ds_flt, \
                 edge, _, tmp
     lea               t4, [Stk(row_buf) + 64*2 + 32]
@@ -2576,8 +2576,27 @@ cglobal wiener_uv_luma_420_8bpc, 7, 15, 15, \
     mov               t2, t4
     test           edgeb, 0x14 ; LR_HAVE_TOP | LR_HAVE_TOP_INTEGRATED
     jnz %%top
+%if %1 != 2
+    test           edgeb, 0x40 ; LR_TILE_TOP
+    jnz %%tile_top
+%endif
     call .no_top
     jmp %%top_done1
+%if %1 != 2
+%%tile_top:
+    lea               t0, [Stk(row_buf) + 32]
+    sub               t4, 64
+    mov             bakq, strideq
+    xor          strided, strided
+    call %%load_p
+    mova  [BUF_PX(0,-2)], m0
+    lea             tmpq, [leftq - 16]
+    call %%load_row_lr
+    mov          strideq, bakq
+    mov               t1, t4
+    add               t4, 64*2
+    jmp %%top_done1
+%endif
 %%top:
     mov             bakq, lumaq
     test           edgeb, 0x10 ; LR_HAVE_TOP_INTEGRATED
@@ -2630,7 +2649,7 @@ cglobal wiener_uv_luma_420_8bpc, 7, 15, 15, \
     call %%load_p
     call %%load_p_lr
     call .main
-    sub            edged, 1<<6
+    sub            edged, 1<<8
     jge %%main_loop
 %%bottom:
     test           edgeb, 0x20; LR_HAVE_BOTTOM_INTEGRATED
@@ -2662,7 +2681,17 @@ cglobal wiener_uv_luma_420_8bpc, 7, 15, 15, \
 %endif
     jmp %%end
 %%no_bottom:
+    test           edgeb, 0x80 ; LR_TILE_BOTTOM
+    jz %%no_tile_bottom
+    add            lumaq, strideq
+    xor          strided, strided
+    call %%load_p
+    lea             tmpq, [leftq - 8]
+    call %%load_row_lr
+    jmp %%tile_bottom_done
+%%no_tile_bottom:
     mov                      t4, t3
+%%tile_bottom_done:
     call .main
     mov                      t4, t3
 %%end:
@@ -2701,6 +2730,19 @@ cglobal wiener_uv_luma_420_8bpc, 7, 15, 15, \
     mova   [BUF_PX(0,2)], m0
 %endif
     ret
+
+%%load_row_lr:
+    test           edgeb, 0x01 ; LR_HAVE_LEFT
+    jz %%load_p_lr_no_left
+    movq             xm0, [tmpq]
+%if %1 == 0
+    pmaddubsw        xm0, xm7
+    mova             xm1, xm0
+%elif %1 == 1
+    pand             xm0, xm7
+    mova             xm1, xm0
+%endif
+    jmp %%store_left
 
 %%load_tb_lr:
     test           edgeb, 0x01 ; LR_HAVE_LEFT

@@ -162,6 +162,11 @@ enum LrEdgeFlags {
     // contain 4 lines of pixel data instead of 2.
     LR_HAVE_TOP_INTEGRATED = 1 << 4,
     LR_HAVE_BOTTOM_INTEGRATED = 1 << 5,
+    // top (or bottom) edges are tile row boundaries that aren't filtered
+    // across. Only for wiener_uv_luma, which downsamples copies of the
+    // outermost luma row (rather than copying the outermost downsampled row)
+    LR_TILE_TOP = 1 << 6,
+    LR_TILE_BOTTOM = 1 << 7,
 };
 
 #ifdef BITDEPTH
