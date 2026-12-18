@@ -310,8 +310,30 @@ void bytefn(dav2d_deblock_slice_cols)(const Dav2dFrameContext *const f,
     const uint8_t *const segmap =
         f->cur_segmap ? &f->cur_segmap[y64 * 16 * seg_stride] : NULL;
 
-    // fix lpf strength at tile col boundaries
-    if (f->frame_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_OUTPUT) {
+    if (f->seq_hdr->disable_loopfilters_across_tiles) {
+        const int sidx = y64 & 3;
+        for (int tile_col = 1; tile_col < f->frame_hdr->tiling.t.cols; tile_col++) {
+            const int sbx = f->frame_hdr->tiling.t.col_start_sb[tile_col];
+            const int bx4 = (sbx << sbl2) & 0x30;
+            Av2Filter *const col_lflvl = &lflvl[sbx >> (2 - sbsz)];
+            for (int l = 0; l < 4; l++)
+                col_lflvl->filter_y[0][bx4][l][sidx] = 0;
+            if (f->cur.p.p.layout != DAV2D_PIXEL_LAYOUT_I400)
+                for (int l = 0; l < 3; l++)
+                    col_lflvl->filter_uv[0][bx4 >> ss_hor][l][sidx] = 0;
+        }
+
+        if (start_of_tile_row) {
+            for (int x256 = 0; x256 < f->sb256w; x256++) {
+                memset(lflvl[x256].filter_y[1][starty4], 0,
+                       4 * sizeof(***lflvl->filter_y));
+                if (f->cur.p.p.layout != DAV2D_PIXEL_LAYOUT_I400)
+                    memset(lflvl[x256].filter_uv[1][starty4 >> ss_ver], 0,
+                           3 * sizeof(***lflvl->filter_uv));
+            }
+        }
+    } else if (f->frame_hdr->tip.frame_mode != DAV2D_TIP_FRAME_AS_OUTPUT) {
+        // fix lpf strength at tile col boundaries
         const uint8_t *lpf_y = &f->lf.tx_db_right_edge[0][y64 * 16];
         const uint8_t *lpf_uv = &f->lf.tx_db_right_edge[1][y64 * 16 >> ss_ver];
         for (int tile_col = 1;; tile_col++) {
