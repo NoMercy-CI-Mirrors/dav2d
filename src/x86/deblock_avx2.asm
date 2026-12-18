@@ -1674,30 +1674,39 @@ cglobal deblock_h_sb_uv_8bpc, 6, 11, 16, 32 * 10, \
     jg .loop
     RET
 
+%if WIN64
+DECLARE_REG_TMP 5
+%else
+DECLARE_REG_TMP 8
+%endif
+
 INIT_YMM avx2
-cglobal setup_thr_cols_sb64_seg_8bpc, 6, 7, 14, 16 * 16, \
-                                      dst, segmap, segstride, mask, lut, lthr, w, h
+cglobal setup_thr_cols_sb64_seg_8bpc, 5, 7, 14, 16 * 16, dst, segmap, \
+                                      segstride, mask, lut, lthr, w, h
     ; transpose segmap
-    lea              r6, [segstrideq*3]
+    mov              wd, wm
+    lea              t0, [segstrideq*3]
+    cmp              wd, 8
+    jle .w8
     movu            xm0, [segmapq+segstrideq*0] ; a0-15|i0-15
     movu            xm1, [segmapq+segstrideq*1] ; b0-15|j0-15
     movu            xm2, [segmapq+segstrideq*2] ; c0-15|k0-15
-    movu            xm3, [segmapq+r6]           ; d0-15|l0-15
+    movu            xm3, [segmapq+t0]           ; d0-15|l0-15
     lea         segmapq, [segmapq+segstrideq*4]
     movu            xm4, [segmapq+segstrideq*0] ; e0-15|m0-15
     movu            xm5, [segmapq+segstrideq*1] ; f0-15|n0-15
     movu            xm6, [segmapq+segstrideq*2] ; g0-15|o0-15
-    movu            xm7, [segmapq+r6]           ; h0-15|p0-15
+    movu            xm7, [segmapq+t0]           ; h0-15|p0-15
     lea         segmapq, [segmapq+segstrideq*4]
     vinserti128      m0, [segmapq+segstrideq*0], 1
     vinserti128      m1, [segmapq+segstrideq*1], 1
     vinserti128      m2, [segmapq+segstrideq*2], 1
-    vinserti128      m3, [segmapq+r6], 1
+    vinserti128      m3, [segmapq+t0], 1
     lea         segmapq, [segmapq+segstrideq*4]
     vinserti128      m4, [segmapq+segstrideq*0], 1
     vinserti128      m5, [segmapq+segstrideq*1], 1
     vinserti128      m6, [segmapq+segstrideq*2], 1
-    vinserti128      m7, [segmapq+r6], 1
+    vinserti128      m7, [segmapq+t0], 1
 
     punpckhbw        m8, m0, m1                 ; ab8-15|ij8-15
     punpcklbw        m0, m1                     ; ab0-7 |ij0-7
@@ -1727,18 +1736,18 @@ cglobal setup_thr_cols_sb64_seg_8bpc, 6, 7, 14, 16 * 16, \
     punpckldq        m2, m6                     ; abcdefgh12-13|ijklmnop12-13
 
     ; -> a-p0|1,2|3,4|5,6|7,8|9,10|11,12|13&14|15
-    REPX {vpermq x, x, q3120}, m5, m0, m4, m7, m1, m8, m3, m2
-
-    mov              wd, wm
-
-    mova [rsp+0*mmsize], m0
-    mova [rsp+1*mmsize], m5
-    mova [rsp+2*mmsize], m7
-    mova [rsp+3*mmsize], m4
+    REPX {vpermq x, x, q3120}, m8, m1, m2, m3
     mova [rsp+4*mmsize], m8
     mova [rsp+5*mmsize], m1
     mova [rsp+6*mmsize], m2
     mova [rsp+7*mmsize], m3
+.end:
+    movifnidn     lthrq, lthrmp
+    REPX {vpermq x, x, q3120}, m0, m5, m7, m4
+    mova [rsp+0*mmsize], m0
+    mova [rsp+1*mmsize], m5
+    mova [rsp+2*mmsize], m7
+    mova [rsp+3*mmsize], m4
     mov         segmapq, rsp
     mov      segstrideq, 16
 
@@ -1749,21 +1758,66 @@ cglobal setup_thr_cols_sb64_seg_8bpc, 6, 7, 14, 16 * 16, \
     vextracti128 [lthrq+0*16], m0, 1
     vextracti128 [lthrq+1*16], m1, 1
     RET
+.w8:
+    movq            xm0, [segmapq+segstrideq*0]
+    movq            xm1, [segmapq+segstrideq*1]
+    movq            xm2, [segmapq+segstrideq*2]
+    movq            xm3, [segmapq+t0]
+    lea         segmapq, [segmapq+segstrideq*4]
+    movq            xm4, [segmapq+segstrideq*0]
+    movq            xm5, [segmapq+segstrideq*1]
+    movq            xm6, [segmapq+segstrideq*2]
+    movq            xm7, [segmapq+t0]
+    cmp        dword hm, 8
+    jle .w8_transpose
+    lea         segmapq, [segmapq+segstrideq*4]
+    vpbroadcastq     m8, [segmapq+segstrideq*0]
+    vpblendd         m0, m8, 0xf0               ; a0-7|i0-7
+    vpbroadcastq     m8, [segmapq+segstrideq*1]
+    vpblendd         m1, m8, 0xf0               ; b0-7|j0-7
+    vpbroadcastq     m8, [segmapq+segstrideq*2]
+    vpblendd         m2, m8, 0xf0               ; c0-7|k0-7
+    vpbroadcastq     m8, [segmapq+t0]
+    vpblendd         m3, m8, 0xf0               ; d0-7|l0-7
+    lea         segmapq, [segmapq+segstrideq*4]
+    vpbroadcastq     m8, [segmapq+segstrideq*0]
+    vpblendd         m4, m8, 0xf0               ; e0-7|m0-7
+    vpbroadcastq     m8, [segmapq+segstrideq*1]
+    vpblendd         m5, m8, 0xf0               ; f0-7|n0-7
+    vpbroadcastq     m8, [segmapq+segstrideq*2]
+    vpblendd         m6, m8, 0xf0               ; g0-7|o0-7
+    vpbroadcastq     m8, [segmapq+t0]
+    vpblendd         m7, m8, 0xf0               ; h0-7|p0-7
+.w8_transpose:
+    punpcklbw        m0, m1
+    punpcklbw        m2, m3
+    punpcklbw        m4, m5
+    punpcklbw        m6, m7
+    punpckhwd        m1, m0, m2
+    punpcklwd        m0, m2
+    punpckhwd        m2, m4, m6
+    punpcklwd        m4, m6
+    punpckhdq        m5, m0, m4
+    punpckldq        m0, m4
+    punpckhdq        m4, m1, m2
+    punpckldq        m7, m1, m2
+    jmp .end
 
 INIT_YMM avx2
 cglobal setup_thr_rows_sb64_seg_8bpc, 6, 7, 14, dst, segmap, segstride, \
                                                 mask, lut, plut, h, w
     test          plutq, plutq
     jz .notop
-    sub         segmapq, segstrideq
-    vbroadcasti128   m2, [segmapq]              ; segmap[above]
+    mov              r6, segmapq
+    sub              r6, segstrideq
+    vbroadcasti128   m2, [r6]                   ; segmap[above]
     vbroadcasti128   m0, [plutq+0*16]           ; above_q_lut
     vbroadcasti128   m1, [plutq+1*16]           ; above_s_lut
     pshufb           m0, m2                     ; prev_q_thr
     pshufb           m1, m2                     ; prev_s_thr
-    add         segmapq, segstrideq
 .call_body:
     mov              hd, hm
+    cmp        dword wm, 8
     call .body
     RET
 .notop:
@@ -1776,13 +1830,22 @@ cglobal setup_thr_rows_sb64_seg_8bpc, 6, 7, 14, dst, segmap, segstride, \
     vbroadcasti128  m11, [pb_8x2_8x3]
     vpbroadcastq    m12, [pb_mask]
     vpbroadcastd    m13, [pb_248]
-.loop:
+    jle .w8_loop
+%macro SETUP_THR_ROWS_SEG_LOOP 1 ; w
+.w%1_loop:
+%if %1 == 8
+    movq            xm5, [segmapq+segstrideq*0]
+    vpbroadcastq     m4, [segmapq+segstrideq*1]
+    vpblendd         m5, m4, 0xf0
+%else
     movu            xm5, [segmapq+segstrideq*0]
     vinserti128      m5, [segmapq+segstrideq*1], 1
+%endif
+    lea         segmapq, [segmapq+segstrideq*2]
     pshufb           m4, m2, m5                 ; cur_q_thr
     pshufb           m5, m3, m5                 ; cur_s_thr
     vperm2i128       m0, m4, 0x21               ; prev_q_thr
-    vperm2i128       m1, m5, 0x21               ; cur_q_thr
+    vperm2i128       m1, m5, 0x21               ; prev_s_thr
     pcmpeqb          m6, m4, m10
     pcmpeqb          m7, m5, m10
     pcmpeqb          m8, m0, m10
@@ -1810,12 +1873,14 @@ cglobal setup_thr_rows_sb64_seg_8bpc, 6, 7, 14, dst, segmap, segstride, \
     mova   [dstq+1*256], m1
     mova             m0, m4                     ; prev_q_thr = cur_q_thr
     mova             m1, m5                     ; prev_s_thr = cur_s_thr
-    lea         segmapq, [segmapq+segstrideq*2]
     add           maskq, 20*4
     add            dstq, mmsize
     sub              hd, mmsize/16
-    jg .loop
+    jg .w%1_loop
     ret
+%endmacro
+    SETUP_THR_ROWS_SEG_LOOP 16
+    SETUP_THR_ROWS_SEG_LOOP 8
 
 cglobal setup_thr_rows_sb64_dq_8bpc, 4, 5, 0, dst, mask, lut, h, w, plut
     mov              r4, plutmp
