@@ -2821,6 +2821,11 @@ ptrdiff_t dav2d_parse_obus(Dav2dContext *const c, Dav2dData *const in) {
     case DAV2D_OBU_BRIDGE:
     case DAV2D_OBU_RAS: {
         if (!c->seq_hdr) goto error;
+        if (tlayer_id > c->seq_hdr->max_tlayer_id ||
+            mlayer_id > c->seq_hdr->max_mlayer_id)
+        {
+            goto error;
+        }
         const int first_layer_in_tu = !c->seen_layer_in_tu;
         c->seen_layer_in_tu = 1;
         const int hdr_only = type == DAV2D_OBU_SEF || type == DAV2D_OBU_LEADING_SEF ||
