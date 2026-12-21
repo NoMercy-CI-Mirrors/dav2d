@@ -1491,12 +1491,15 @@ endstruc
     pandn                    m0, m1, m0
     movmskps                 td, m0                 ; projection
     andn                     fd, od, mskd
+    and                      fd, [rsp+LoadTmvsStk.ixm]
     and                      td, mskd
     mov    [rsp+LoadTmvsStk.cm], fd
     mov    [rsp+LoadTmvsStk.pm], td
     or                       td, fd
     jz .tx_next_ss%1
     mov                    mskd, td
+    test                     fd, fd
+    jz .tam_done_ss%1
 
     ; lanes with a valid rp_map[k][ref][pos] for any k
     mov                      fd, [rsp+LoadTmvsStk.rowpos]
@@ -1531,6 +1534,7 @@ endstruc
 %endif
     andn                     td, td, [rsp+LoadTmvsStk.cm]
     mov    [rsp+LoadTmvsStk.am], td
+.tam_done_ss%1:
 
     ; pos1, and offsets of rp_proj[pos1].mv and rp_proj[pos1].refdist
     psubd                    m9, m7, m11
@@ -2001,6 +2005,7 @@ struc LoadTmvsStk
     .ce:                        resd 1
     .ss:                        resd 1
     .xs:                        resd 1
+    .ixm:                       resd 1
     alignb 32
     .pd_2047:                   resd 8
     .pd_8192:                   resd 8
@@ -2462,6 +2467,7 @@ cglobal load_tmvs_refs, 5, 15, 16, 0-LoadTmvsStk_size, \
     DEFINE_ARGS rf, rp, rr, x, msk, v, t, o, f, y, n, lb, xe, re, rrstride
 
     xor                      nd, nd
+    mov dword [rsp+LoadTmvsStk.ixm], 0
 .mfmv_loop:
     cmp byte [rfq+refmvs_frame.mfmv_ref2cur+nq], -32 ; INVALID_REF2CUR
     je .mfmv_next
@@ -2621,6 +2627,7 @@ cglobal load_tmvs_refs, 5, 15, 16, 0-LoadTmvsStk_size, \
     add                      yd, [rsp+LoadTmvsStk.ss]
     cmp                      yd, red
     jl .y_loop
+    mov dword [rsp+LoadTmvsStk.ixm], 0xff
 .mfmv_next:
     inc                      nd
     cmp                      nd, [rfq+refmvs_frame.n_mfmvs]
