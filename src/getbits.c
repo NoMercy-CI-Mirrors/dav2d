@@ -134,13 +134,11 @@ unsigned dav2d_get_uleb128(GetBits *const c) {
 }
 
 unsigned dav2d_get_golomb(GetBits *const c, const unsigned k) {
-    unsigned bits;
-    assert(k < 32);
-    for (bits = 0; bits < 32 - k; bits++)
+    assert(k > 0 && k <= 26);
+    for (unsigned q = 0; q < 32; q++)
         if (!dav2d_get_bit(c))
-            break;
-    if (bits + k == 32) return ~0U;
-    return (bits << k) | dav2d_get_bits(c, k);
+            return (q << k) | dav2d_get_bits(c, k);
+    return ~0U;
 }
 
 

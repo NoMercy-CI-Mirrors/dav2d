@@ -2478,7 +2478,9 @@ static int parse_ci_hdr(Dav2dContentInterpretation *const ci, GetBits *const gb,
 #endif
 
     if (ci->color_description_present) {
-        ci->color.type = dav2d_get_golomb(gb, 2);
+        const unsigned color_description_idc = dav2d_get_golomb(gb, 2);
+        if (color_description_idc > 127) goto error;
+        ci->color.type = color_description_idc;
         switch (ci->color.type) {
         case DAV2D_COLOR_DESC_EXPLICIT:
             ci->color.pri = dav2d_get_bits(gb, 8);
