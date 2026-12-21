@@ -217,7 +217,9 @@ static NOINLINE int parse_seq_hdr(Dav2dSequenceHeader *const hdr,
 #endif
 
     memset(hdr, 0, sizeof(*hdr));
-    hdr->id = dav2d_get_vlc(gb);
+    const unsigned seq_hdr_id = dav2d_get_vlc(gb);
+    if (seq_hdr_id >= DAV2D_MAX_SEQ_NUM) goto error;
+    hdr->id = seq_hdr_id;
     hdr->profile = dav2d_get_bits(gb, 5);
     hdr->reduced_still_picture_header = dav2d_get_bit(gb);
     hdr->level = dav2d_get_bits(gb, 5);
@@ -231,13 +233,13 @@ static NOINLINE int parse_seq_hdr(Dav2dSequenceHeader *const hdr,
            dav2d_get_bits_pos(gb) - init_bit_pos);
 #endif
 
-    hdr->layout = dav2d_get_vlc(gb);
-    if (hdr->layout > 3) goto error;
+    const unsigned chroma_idc = dav2d_get_vlc(gb);
+    if (chroma_idc > 3) goto error;
 #if DEBUG_SEQ_HDR
     printf("SEQHDR: post-layout[%d]: off=%u\n",
-           hdr->layout, dav2d_get_bits_pos(gb) - init_bit_pos);
+           chroma_idc, dav2d_get_bits_pos(gb) - init_bit_pos);
 #endif
-    hdr->layout = dav2d_layouts[hdr->layout];
+    hdr->layout = dav2d_layouts[chroma_idc];
     switch (hdr->layout) {
     case DAV2D_PIXEL_LAYOUT_I420:
     case DAV2D_PIXEL_LAYOUT_I400:
@@ -249,9 +251,9 @@ static NOINLINE int parse_seq_hdr(Dav2dSequenceHeader *const hdr,
     default: break;
     }
 
-    hdr->hbd = dav2d_get_vlc(gb);
-    if (hdr->hbd > 2) goto error;
-    if (hdr->hbd < 2) hdr->hbd ^= 1;
+    const unsigned bit_depth_idc = dav2d_get_vlc(gb);
+    if (bit_depth_idc > 2) goto error;
+    hdr->hbd = bit_depth_idc ^ (bit_depth_idc < 2);
 #if DEBUG_SEQ_HDR
     printf("SEQHDR: post-bitdepth[%d]: off=%u\n",
            8 + 2 * hdr->hbd,
@@ -1137,13 +1139,13 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
         goto error;
     }
 
-    if (obu_type == DAV2D_OBU_BRIDGE) hdr->multi_frame_hdr_id = 0;
-    else hdr->multi_frame_hdr_id = dav2d_get_vlc(gb);
+    const unsigned mfh_id = obu_type == DAV2D_OBU_BRIDGE ? 0 : dav2d_get_vlc(gb);
+    if (mfh_id >= DAV2D_MAX_MFH_NUM) goto error;
+    hdr->multi_frame_hdr_id = mfh_id;
 
     const Dav2dMultiFrameHeader *mfh = NULL;
     int seqhdr_idx;
     if (hdr->multi_frame_hdr_id) {
-        if (hdr->multi_frame_hdr_id >= DAV2D_MAX_MFH_NUM) goto error;
         mfh = c->multi_frame_hdrs[hdr->multi_frame_hdr_id];
         if (!mfh) goto error;
         seqhdr_idx = mfh->seq_hdr_id;
@@ -2648,8 +2650,12 @@ static int parse_multi_frame_hdr(Dav2dMultiFrameHeader *const hdr, GetBits *cons
 #endif
 
     memset(hdr, 0, sizeof(*hdr));
-    hdr->seq_hdr_id = dav2d_get_vlc(gb);
-    hdr->id = dav2d_get_vlc(gb) + 1;
+    const unsigned seq_hdr_id = dav2d_get_vlc(gb);
+    const unsigned mfh_id_minus_1 = dav2d_get_vlc(gb);
+    if (seq_hdr_id >= DAV2D_MAX_SEQ_NUM || mfh_id_minus_1 >= DAV2D_MAX_MFH_NUM - 1)
+        return DAV2D_ERR(EINVAL);
+    hdr->seq_hdr_id = seq_hdr_id;
+    hdr->id = mfh_id_minus_1 + 1;
 #if DEBUG_MULTI_FRAME_HDR
     printf("MULTIFRAMEHDR: post-ids[s:%d,f:%d]: off=%td\n",
            hdr->seq_hdr_id, hdr->id, (gb->ptr - init_ptr) * 8 - gb->bits_left);
@@ -3148,9 +3154,7 @@ ptrdiff_t dav2d_parse_obus(Dav2dContext *const c, Dav2dData *const in) {
         Dav2dMultiFrameHeader *multi_frame_hdr =
             dav2d_malloc(ALLOC_OBU_HDR, sizeof(Dav2dMultiFrameHeader));
         if (!multi_frame_hdr) return DAV2D_ERR(ENOMEM);
-        if (parse_multi_frame_hdr(multi_frame_hdr, &gb, c->strict_std_compliance) < 0 ||
-            multi_frame_hdr->id >= DAV2D_MAX_MFH_NUM)
-        {
+        if (parse_multi_frame_hdr(multi_frame_hdr, &gb, c->strict_std_compliance) < 0) {
             dav2d_free(multi_frame_hdr);
             goto error;
         }
