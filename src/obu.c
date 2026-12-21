@@ -2451,14 +2451,13 @@ error:
     return res;
 }
 
-static int parse_ci_hdr(Dav2dContext *const c, GetBits *const gb,
+static int parse_ci_hdr(Dav2dContentInterpretation *const ci, GetBits *const gb,
                         const int strict_std_compliance)
 {
 #define DEBUG_CI_HDR 0
 #if DEBUG_CI_HDR
     const uint8_t *const init_ptr = gb->ptr;
 #endif
-    Dav2dContentInterpretation *const ci = c->ci_ref->data;
 
     memset(ci, 0, sizeof(*ci));
     ci->scan_type = dav2d_get_bits(gb, 2);
@@ -2619,7 +2618,7 @@ static int parse_ci_hdr(Dav2dContext *const c, GetBits *const gb,
            ci->extension_present, extension_bits,
            (gb->ptr - init_ptr) * 8 - gb->bits_left);
 #endif
-    return 0;
+    return check_trailing_bits(gb, strict_std_compliance);
 
 error:
     return -1;
@@ -2940,13 +2939,15 @@ ptrdiff_t dav2d_parse_obus(Dav2dContext *const c, Dav2dData *const in) {
         break;
     }
     case DAV2D_OBU_CONTENT_INTERP: {
-        if (c->ci_ref) dav2d_ref_dec(&c->ci_ref);
-        c->ci_ref = dav2d_ref_create_using_pool(c->ci_pool,
-                                                sizeof(Dav2dContentInterpretation));
-        if (!c->ci_ref) return DAV2D_ERR(ENOMEM);
-        parse_ci_hdr(c, &gb, c->strict_std_compliance);
-        if (check_trailing_bits(&gb, c->strict_std_compliance) < 0)
+        Dav2dRef *ref = dav2d_ref_create_using_pool(c->ci_pool,
+                                                    sizeof(Dav2dContentInterpretation));
+        if (!ref) return DAV2D_ERR(ENOMEM);
+        if (parse_ci_hdr(ref->data, &gb, c->strict_std_compliance) < 0) {
+            dav2d_ref_dec(&ref);
             goto error;
+        }
+        dav2d_ref_dec(&c->ci_ref);
+        c->ci_ref = ref;
         break;
     }
     case DAV2D_OBU_METADATA: {
