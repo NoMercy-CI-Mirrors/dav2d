@@ -55,6 +55,8 @@ static int read_extension_bits(GetBits *const gb, ptrdiff_t *extension_bits) {
     if (ptr < cur) goto error;
     const int byte = *ptr, n = ctz(byte) + 1;
     *extension_bits = (&ptr[1] - gb->ptr) * 8 + gb->bits_left - n;
+    // the last set bit is the extension flag itself
+    if (*extension_bits < 0) goto error;
 
     // set up bitreader to skip all extension bits, but not the trailing one
     // and any following zeroes
