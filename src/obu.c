@@ -2344,14 +2344,14 @@ static int parse_fgm_hdr(Dav2dContext *const c, GetBits *const gb) {
 #endif
     const unsigned mask = dav2d_get_bits(gb, 8);
     int res = DAV2D_ERR(EINVAL);
-    enum Dav2dPixelLayout layout = dav2d_get_vlc(gb);
-    if (layout > 3) return res;
+    const unsigned chroma_idc = dav2d_get_vlc(gb);
+    if (chroma_idc > 3) return res;
 #if DEBUG_FGM_HDR
     printf("FGM: post-init[mask=0x%x,layout=%d]: off=%td\n",
-           mask, layout,
+           mask, chroma_idc,
            (gb->ptr - init_ptr) * 8 - gb->bits_left);
 #endif
-    layout = dav2d_layouts[layout];
+    const enum Dav2dPixelLayout layout = dav2d_layouts[chroma_idc];
     if (layout != c->seq_hdr->layout) return res;
 
     for (int idx = 0, m = 1; idx < 8; idx++, m <<= 1) {
