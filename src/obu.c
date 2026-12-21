@@ -1951,6 +1951,17 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
                        imax(seqhdr->ss_hor, seqhdr->ss_ver));
         }
 
+        // restoration units can't cross internal tile boundaries
+        const int max_unit_size_log2 =
+            imax(hdr->restoration.p[0].type ? hdr->restoration.unit_size[0] : 6,
+                 hdr->restoration.p[1].type || hdr->restoration.p[2].type ?
+                     hdr->restoration.unit_size[1] + ss : 6);
+        const int tile_mask = (1 << imax(max_unit_size_log2 - 6 - hdr->sbsz, 0)) - 1;
+        for (int i = 1; i < hdr->tiling.t.cols; i++)
+            if (hdr->tiling.t.col_start_sb[i] & tile_mask) goto error;
+        for (int i = 1; i < hdr->tiling.t.rows; i++)
+            if (hdr->tiling.t.row_start_sb[i] & tile_mask) goto error;
+
         // the dictionary size depends on whether luma pc-wiener is
         // disabled, also for chroma; pc-wiener filters (min. 16) are only
         // added for luma
