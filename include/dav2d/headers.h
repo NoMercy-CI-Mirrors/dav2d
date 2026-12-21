@@ -276,7 +276,6 @@ enum Dav2dChromaSamplePosition {
     DAV2D_CHR_BOTTOMLEFT = 4,
     DAV2D_CHR_BOTTOM = 5,
     DAV2D_CHR_UNKNOWN = 6,
-    DAV2D_CHR_RESERVED = 255,
 };
 
 enum Dav2dAspectRatio {

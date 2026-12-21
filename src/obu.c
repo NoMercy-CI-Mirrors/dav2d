@@ -2528,9 +2528,13 @@ static int parse_ci_hdr(Dav2dContentInterpretation *const ci, GetBits *const gb,
     }
 
     if (ci->chroma_sample_position_present) {
-        ci->chr[0] = dav2d_get_vlc(gb);
-        ci->chr[1] = ci->scan_type == DAV2D_SCAN_TYPE_PROGRESSIVE ?
-                     ci->chr[0] : dav2d_get_vlc(gb);
+        const unsigned chr_top = dav2d_get_vlc(gb);
+        const unsigned chr_bottom = ci->scan_type == DAV2D_SCAN_TYPE_PROGRESSIVE ?
+                                    chr_top : dav2d_get_vlc(gb);
+        if (chr_top > DAV2D_CHR_BOTTOM || chr_bottom > DAV2D_CHR_BOTTOM)
+            goto error;
+        ci->chr[0] = chr_top;
+        ci->chr[1] = chr_bottom;
 
 #if DEBUG_CI_HDR
         printf("CI: post-chromasampleposition[chr=%d/%d]: off=%td\n",
