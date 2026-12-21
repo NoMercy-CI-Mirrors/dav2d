@@ -2638,7 +2638,9 @@ static void parse_tile_hdr(Dav2dContext *const c, GetBits *const gb) {
     }
 }
 
-static void parse_multi_frame_hdr(Dav2dMultiFrameHeader *const hdr, GetBits *const gb) {
+static int parse_multi_frame_hdr(Dav2dMultiFrameHeader *const hdr, GetBits *const gb,
+                                 const int strict_std_compliance)
+{
 #define DEBUG_MULTI_FRAME_HDR 0
 
 #if DEBUG_MULTI_FRAME_HDR
@@ -2692,6 +2694,13 @@ static void parse_multi_frame_hdr(Dav2dMultiFrameHeader *const hdr, GetBits *con
            hdr->segmentation.allow_change,
            (gb->ptr - init_ptr) * 8 - gb->bits_left);
 #endif
+
+    if (!gb->error && !strict_std_compliance) return 0;
+
+    ptrdiff_t extension_bits;
+    if (dav2d_get_bit(gb) && read_extension_bits(gb, &extension_bits))
+        return DAV2D_ERR(EINVAL);
+    return check_trailing_bits(gb, strict_std_compliance);
 }
 
 ptrdiff_t dav2d_parse_obus(Dav2dContext *const c, Dav2dData *const in) {
@@ -3139,8 +3148,9 @@ ptrdiff_t dav2d_parse_obus(Dav2dContext *const c, Dav2dData *const in) {
         Dav2dMultiFrameHeader *multi_frame_hdr =
             dav2d_malloc(ALLOC_OBU_HDR, sizeof(Dav2dMultiFrameHeader));
         if (!multi_frame_hdr) return DAV2D_ERR(ENOMEM);
-        parse_multi_frame_hdr(multi_frame_hdr, &gb);
-        if (multi_frame_hdr->id >= DAV2D_MAX_MFH_NUM) {
+        if (parse_multi_frame_hdr(multi_frame_hdr, &gb, c->strict_std_compliance) < 0 ||
+            multi_frame_hdr->id >= DAV2D_MAX_MFH_NUM)
+        {
             dav2d_free(multi_frame_hdr);
             goto error;
         }
