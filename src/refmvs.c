@@ -1870,6 +1870,7 @@ static void load_tmvs_refs_c(const refmvs_frame *const rf,
         }
     }
 
+    int traj_intersect = 0;
     for (int n = 0; n < rf->n_mfmvs; n++) {
         const int ref2cur = rf->mfmv_ref2cur[n];
         if (ref2cur == INVALID_REF2CUR) continue;
@@ -1888,7 +1889,7 @@ static void load_tmvs_refs_c(const refmvs_frame *const rf,
                 const int ref2idx = rf->mfmv_ref2idx[n][b_ref];
                 union tmv b_mv = dequantize_mv(rb->mv[pos & 31].mv[ref_sign]);
                 if (b_mv.n == INVALID_TMV) continue;
-                if (rf->mv_traj && ref2idx != -1)
+                if (traj_intersect && ref2idx != -1)
                     check_traj_intersect(rf, rp_traj, rp_map,
                                          ref, ref2idx, y, x, b_mv,
                                          col_start8_shifted, col_end8_shifted);
@@ -1958,6 +1959,7 @@ static void load_tmvs_refs_c(const refmvs_frame *const rf,
                 rp_proj[pos1 >> 5].refdist[pos1 & 31] = abs(ref2ref);
             }
         }
+        traj_intersect = rf->mv_traj;
     }
 }
 
