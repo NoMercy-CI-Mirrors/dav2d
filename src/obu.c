@@ -2441,6 +2441,8 @@ static int parse_fgm_hdr(Dav2dContext *const c, GetBits *const gb) {
 #endif
     }
 
+    if (check_trailing_bits(gb, c->strict_std_compliance) < 0) goto error;
+
     return 0;
 
 error:
@@ -2938,8 +2940,6 @@ ptrdiff_t dav2d_parse_obus(Dav2dContext *const c, Dav2dData *const in) {
             if (res == DAV2D_ERR(ENOMEM)) return res;
             goto error;
         }
-        if (check_trailing_bits(&gb, c->strict_std_compliance) < 0)
-            goto error;
         break;
     }
     case DAV2D_OBU_CONTENT_INTERP: {
