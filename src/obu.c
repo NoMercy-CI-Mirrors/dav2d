@@ -2124,6 +2124,7 @@ static int parse_frame_hdr(Dav2dContext *const c, GetBits *const gb,
                     const int si = hdr->ccso.p[p].scale_idx = dav2d_get_bits(gb, 2);
                     if (hdr->ccso.p[p].bo_only) {
                         hdr->ccso.p[p].max_band_log2 = dav2d_get_bits(gb, 3);
+                        if (hdr->ccso.p[p].max_band_log2 == 7) goto error;
                     } else {
                         const int qi =
                         hdr->ccso.p[p].quant_idx = dav2d_get_bits(gb, 2);
